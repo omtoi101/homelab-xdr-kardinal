@@ -74,7 +74,7 @@ class Lab:
         self.cfg = cfg
         self.srv = server.make_server(cfg)
         self.ctl = self.srv.ctl
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
         self.host = f"127.0.0.1:{self.srv.server_address[1]}"
 

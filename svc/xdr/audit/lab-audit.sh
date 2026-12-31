@@ -355,7 +355,7 @@ sec_system() {
   { ps -eo pid,user:12,pcpu,pmem,rss,etime,args --sort=-rss 2>/dev/null | grep -v 'lab-audit\|ps -eo' | head -9 | cut -c1-170; } | blk "Top processes by RSS" 10
   # updates
   if have apt-get; then
-    local up sec_up stamp; up=$(timeout 10 apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | grep -c '^Inst'); sec_up=$(timeout 10 apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | grep '^Inst' | grep -ci 'security'); up=${up:-0}; sec_up=${sec_up:-0}
+    local up sec_up stamp inst; inst=$(timeout 10 apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | grep '^Inst'); up=$(grep -c '^Inst' <<<"$inst"); sec_up=$(grep -ci 'security' <<<"$inst"); up=${up:-0}; sec_up=${sec_up:-0}
     stamp=$(stat -c %y /var/lib/apt/periodic/update-success-stamp 2>/dev/null | cut -d' ' -f1); kv "Pending apt upgrades" "$up (security: $sec_up; package lists refreshed ${stamp:-unknown})"
     [ "${sec_up:-0}" -gt 0 ] && finding MED updates "$sec_up pending security package updates" "apt update && apt upgrade"
     [ "${up:-0}" -gt 25 ] && finding LOW updates "$up pending package upgrades" "apt upgrade"

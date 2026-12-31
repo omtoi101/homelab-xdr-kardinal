@@ -267,7 +267,7 @@ class HttpServer(Clean):
         cfg = config.merge(config.DEFAULTS, dict({"listen": "127.0.0.1:0", "spool": self.spool, "services": []}, **over))
         self.srv = server.make_server(cfg)
         self.port = self.srv.server_address[1]
-        self.t = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        self.t = threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
         self.t.start()
         self.addCleanup(self._stop)
         return cfg
@@ -427,7 +427,7 @@ class ReviewFixes(Clean):
         self.assertIsNone(next(e for e in r["events"] if e["id"] == "n")["data"]["x"], "NaN never reaches the browser")
         cfg = config.merge(config.DEFAULTS, {"listen": "127.0.0.1:0", "spool": spool, "services": [], "xdr": {"base": ""}})
         srv = server.make_server(cfg)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         try:
             for path in ("/api/events", "/metrics", "/api/overview"):
                 with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}{path}", timeout=10) as resp:
@@ -509,7 +509,7 @@ class ReviewFixes(Clean):
         a = server.make_server(config.merge(config.DEFAULTS, {"listen": "127.0.0.1:0", "spool": spool, "services": [], "token_env": "DASH_A_TOK"}))
         b = server.make_server(config.merge(config.DEFAULTS, {"listen": "127.0.0.1:0", "spool": spool, "services": [], "token_env": ""}))
         for srv in (a, b):
-            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         try:
             def code(srv):
                 try:
@@ -527,7 +527,7 @@ class ReviewFixes(Clean):
     def test_idle_connections_are_dropped(self):
         srv = server.make_server(config.merge(config.DEFAULTS, {"listen": "127.0.0.1:0", "spool": os.path.join(self.tmp(), "s"), "services": []}))
         srv.RequestHandlerClass.timeout = 1
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         try:
             c = socket.create_connection(srv.server_address, timeout=5)
             try:

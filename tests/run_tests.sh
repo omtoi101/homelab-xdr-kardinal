@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Usage: bash tests/run_tests.sh [core|audit|tldr|gateway|backup|claude-backup|dashboard|admin|hermes-omni|mcp|cardinal|t3code|forgejo|homepage|xdr|deploy|cve-intel|e2e|stress|all]      (default: core)
+#        bash tests/run_tests.sh -j N SUITE...    several suites, N at a time (CI: -j 3); each one's output is printed whole when it ends
 #   core       contracts + bridge + cross-service checks (seconds, stdlib only)
 #   audit      svc/xdr/audit only: the host audit scripts the XDR agent runs (26 checks against mocks; part of `xdr` too)
 #   tldr       svc/tldr   (mock llama servers with hard context limits, CLI, TUI, pty; ~20 s)
@@ -17,12 +18,20 @@
 #   xdr        svc/xdr    (agent + controller over HTTP vs mock Discord/Slack/LLM, stress + fuzz, and its audit scripts; ~1 min)
 #   backup     svc/backup, including claude/ (needs shellcheck, python3)
 #   claude-backup   svc/backup/claude only (the Claude Code snapshot; part of `backup` too)
-#   cve-intel  svc/cve-intel (needs: pip install -r svc/cve-intel/requirements.txt -r requirements-dev.txt; ~7 min)
+#   cve-intel  svc/cve-intel (needs: pip install -r svc/cve-intel/requirements.txt -r requirements-dev.txt; ~1 min)
 #   e2e        scripts/e2e.sh: every service wired together through the spool + bridge (cve-intel live leg needs its requirements)
 #   stress     tests/e2e/stress.py: concurrent producers, fleet-scale inputs, fuzzed documents (LAB_STRESS=N scales it)
 #   all        everything above
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
+if [ "${1:-}" = -j ]; then      # each suite is this script again: own process, own temp files
+  jobs=${2:-}; shift 2 || exit 2; [[ "$jobs" =~ ^[1-9][0-9]*$ && $# -gt 0 ]] || { echo "usage: $0 -j N SUITE..."; exit 2; }
+  one() { local log rc s=$SECONDS; log=$(mktemp); bash tests/run_tests.sh "$1" >"$log" 2>&1; rc=$?
+          { flock 9; cat "$log"; echo "--- $1: exit $rc after $((SECONDS - s)) s"; } 9<"$0"; rm -f "$log"; [ "$rc" -eq 0 ]; }
+  export -f one
+  if printf '%s\n' "$@" | xargs -P "$jobs" -I{} bash -c 'one "$2"' tests/run_tests.sh _ {}; then echo; echo "ALL $# SUITES PASSED"; exit 0
+  else echo; echo "SOME SUITES FAILED (look for: exit 1)"; exit 1; fi
+fi
 which=${1:-core}; fail=0
 step() { echo; echo "=== $1"; shift; "$@" || { echo "!!! FAILED: $*"; fail=1; }; }
 # run CMD..., keep its whole output; print the tail on success, and on failure every failing check WITH its detail lines

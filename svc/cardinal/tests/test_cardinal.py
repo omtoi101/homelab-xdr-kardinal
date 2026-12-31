@@ -105,7 +105,7 @@ class Fake:
 
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
 
     @staticmethod
     def default_answer(model, system, user):
@@ -473,7 +473,7 @@ class Http(Base):
 
     def test_routes(self):
         srv = server.make_server(self.eng)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         self.url = f"http://127.0.0.1:{srv.server_address[1]}"
         try:
             self.eng.run_pass("test")
