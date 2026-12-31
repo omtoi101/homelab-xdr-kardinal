@@ -11,7 +11,7 @@ _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 # The stack's services, as compose names them. `protected` ones are never controlled from the panel: stopping the
 # admin or its socket proxy from the admin would lock the operator out of the panel.
 STACK = ["dashboard", "labxdr", "prometheus", "grafana", "loki", "alertmanager", "cve-intel", "omniroute", "redis", "backup-server",
-         "hermes-omni", "hermes-omni-egress", "hermes-omni-relay", "cardinal", "t3code", "t3-sandbox", "t3-hermes", "forgejo"]
+         "hermes-omni", "hermes-omni-egress", "hermes-omni-relay", "cardinal", "t3code", "t3-sandbox", "t3-hermes", "forgejo", "homepage"]
 # The privileged T3 Code sandbox daemon is listed (its state shows) but never controlled from the panel: it is turned on
 # deliberately, on the host, with its compose profile.
 NEVER_CONTROLLED = ["t3-sandbox"]
@@ -19,7 +19,7 @@ NEVER_CONTROLLED = ["t3-sandbox"]
 # Optional services are on or off by choice (the console shows Turn on / Turn off): stopped is their "off", never a
 # problem or an alert. A service's companions start before it and stop after it (restart leaves them alone), each only
 # when that verb is allowed for it too.
-OPTIONAL = ["hermes-omni", "hermes-omni-egress", "hermes-omni-relay", "cardinal", "t3code", "t3-sandbox", "t3-hermes", "forgejo"]
+OPTIONAL = ["hermes-omni", "hermes-omni-egress", "hermes-omni-relay", "cardinal", "t3code", "t3-sandbox", "t3-hermes", "forgejo", "homepage"]
 COMPANIONS = {"hermes-omni": ["hermes-omni-egress", "hermes-omni-relay"]}
 
 DEFAULTS = {
@@ -52,6 +52,7 @@ DEFAULTS = {
         "t3code": "http://t3code:8097/",
         "t3-hermes": "http://t3-hermes:9119/",            # Hermes' dashboard: a login page (or 401) = up
         "forgejo": "http://forgejo:3000/api/healthz",
+        "homepage": "http://homepage:8091/healthz",
     },
     "grafana": "",                                    # Grafana's browser URL: each host links to its graphs there
     "links": {},                                      # name -> browser URL (Grafana, Prometheus, the dashboard...)

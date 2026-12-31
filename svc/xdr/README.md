@@ -80,6 +80,8 @@ flowchart LR
   `GET /api/v1/backups` (read bearer: switches, last runs, home sizes the agents measure, each repository's size on the
   server) and, with its own ops bearer, a read-only browser of every repository (`/api/v1/backup/repos|snapshots|ls`:
   restic in the image with each repository's derived key; names, sizes and dates, never a file's content).
+- **Listeners**: `GET /api/v1/listeners` (read bearer) gives the TCP ports each host's latest audit says it serves beyond
+  itself, with the process, container and image behind each. [`svc/homepage`](../homepage/README.md) makes the start page of it.
 
 ## Resources (storage, RAM, bloat) and the hosts' Wazuh agents
 

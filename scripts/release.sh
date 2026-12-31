@@ -32,6 +32,7 @@ lab-admin svc/admin svc/admin/Dockerfile
 cve-intel svc/cve-intel svc/cve-intel/Dockerfile
 lab-mcp svc/mcp svc/mcp/Dockerfile
 lab-cardinal svc/cardinal svc/cardinal/Dockerfile
+lab-homepage svc/homepage svc/homepage/Dockerfile
 hermes-omni-egress svc/hermes-omni/egress svc/hermes-omni/egress/Dockerfile"
 
 case "$what" in

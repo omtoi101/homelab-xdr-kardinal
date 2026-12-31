@@ -44,7 +44,7 @@ off=20000
   echo "GRAFANA_ADMIN_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
   echo "LAB_SECRETS_DIR=$tmp/secrets"
   for kv in DASHBOARD=8089 ADMIN=8090 XDR=8787 GRAFANA=3000 PROMETHEUS=9090 LOKI=3100 ALERTMANAGER=9093 \
-            OMNIROUTE=20128 BACKUP=8110 T3CODE=8097 T3CODE_SSH=2222 FORGEJO=3001 T3_HERMES=9119; do
+            OMNIROUTE=20128 BACKUP=8110 T3CODE=8097 T3CODE_SSH=2222 FORGEJO=3001 T3_HERMES=9119 HOME=8091; do
     echo "LAB_PORT_${kv%%=*}=$(( ${kv#*=} + off ))"
   done
   if [ "${SMOKE_BUILD:-1}" != 0 ]; then echo "LAB_IMAGE_REGISTRY=localhost/lab"; echo "LAB_IMAGE_TAG=smoke"; echo "LAB_CVE_IMAGE_TAG=smoke"
@@ -59,7 +59,7 @@ p_dash=$(envval LAB_PORT_DASHBOARD 0); p_xdr=$(envval LAB_PORT_XDR 0); p_prom=$(
 p_graf=$(envval LAB_PORT_GRAFANA 0); p_loki=$(envval LAB_PORT_LOKI 0)
 p_am=$(envval LAB_PORT_ALERTMANAGER 0); p_omni=$(envval LAB_PORT_OMNIROUTE 0); p_admin=$(envval LAB_PORT_ADMIN 0)
 p_bk=$(envval LAB_PORT_BACKUP 0)
-p_t3=$(envval LAB_PORT_T3CODE 0); p_fj=$(envval LAB_PORT_FORGEJO 0)
+p_t3=$(envval LAB_PORT_T3CODE 0); p_fj=$(envval LAB_PORT_FORGEJO 0); p_home=$(envval LAB_PORT_HOME 0)
 
 fail=0
 echo "== config validation =="
@@ -162,6 +162,11 @@ if [ "$full" -eq 1 ]; then
   else echo "ok   one web UI: cve-intel has no published port"; fi
   wait_200 "alertmanager ready"    "http://$bind:$p_am/-/ready"     ''
   wait_200 "omniroute /healthz"    "http://$bind:$p_omni/healthz"   ''
+  # The start page: served, it reads labxdr with its token, and lists this stack's own pages by itself
+  wait_200 "start page" "http://$bind:$p_home/" 'id="sections"'
+  wait_200 "the start page lists the console and Grafana" "http://$bind:$p_home/api/services" '"lab:grafana"'
+  if curl -fsS --max-time 5 "http://$bind:$p_home/api/page" | grep '"problem":""' | grep -v 'not answering' >/dev/null; then echo "ok   the start page reads labxdr, its settings file is fine"
+  else echo "FAIL the start page: $(curl -s --max-time 5 "http://$bind:$p_home/api/page" | head -c 400)"; fail=1; fi
   # Forgejo (the lab's git server): up, every page behind a login, and T3 Code signed in as its bot
   wait_200 "forgejo /api/healthz" "http://$bind:$p_fj/api/healthz" ''
   fjanon=$(curl -s -o /dev/null -w '%{http_code}' "http://$bind:$p_fj/api/v1/repos/search" || true)

@@ -13,6 +13,7 @@
                                           server's config file (never overridable)
   GET  /api/v1/review | /api/v1/findings?host=H   the console's detail: open + recent actions in full, latest findings
   GET  /api/v1/resources                  storage / RAM bloat per host: disks, forecasts, places measured, recommendations
+  GET  /api/v1/listeners                  the TCP ports each audited host serves beyond itself, for the start page (read bearer)
   GET  /api/v1/backups                    per-host backups for the console: switches, schedules, last runs, sizes (read bearer)
   GET  /api/v1/backup/repos | snapshots?repo= | ls?repo=&snapshot=&path=   read-only listing of the backups (restic run
                                           here with each repository's derived key): names, sizes, dates; never a file's
@@ -112,6 +113,11 @@ class Handler(BaseHTTPRequestHandler):
             if not ok:
                 return self._send(401 if ok is False else 403, {"error": "read API needs LABXDR_READ_TOKEN on the controller and a matching bearer"})
             return self._send(200, self.ctl.resources_view())
+        if path == "/api/v1/listeners":
+            ok = self._bearer_ok("read_token_env")
+            if not ok:
+                return self._send(401 if ok is False else 403, {"error": "read API needs LABXDR_READ_TOKEN on the controller and a matching bearer"})
+            return self._send(200, self.ctl.listeners())
         if path == "/api/v1/backups":
             ok = self._bearer_ok("read_token_env")
             if not ok:

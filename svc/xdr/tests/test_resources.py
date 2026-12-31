@@ -270,6 +270,20 @@ class EndToEnd(unittest.TestCase):
         with urllib.request.urlopen(req, timeout=10) as r:
             return r.read().decode()
 
+    def test_listeners_for_the_start_page(self):
+        put = lambda host, key, **doc: self.lab.ctl.store.put_report(host, key, {"schema": "lab.audit/1", "host": host, "findings": [], **doc})
+        put("gpu1", "admin", collected_at="2026-01-02T00:00:00Z", facts={"ips": "eth0=192.168.1.20/24", "os": "Debian 13"}, listeners=[
+            {"proto": "tcp", "port": 3000, "scope": "lan:192.168.1.20", "process": "docker-proxy", "container": "grafana", "image": "grafana/grafana:13"},
+            {"proto": "tcp", "port": 5432, "scope": "loopback", "process": "postgres"}, {"proto": "udp", "port": 53, "scope": "ALL-IFACES"}, "junk", {"proto": "tcp"}])
+        put("gpu1", "sam", collected_at="2026-01-01T00:00:00Z", facts={"ips": "old"}, listeners=[{"proto": "tcp", "port": 3000, "scope": "ALL-IFACES", "process": ""}])
+        host = next(h for h in json.loads(self.get("/api/v1/listeners"))["hosts"] if h["host"] == "gpu1")
+        self.assertEqual(host, {"host": "gpu1", "ips": "eth0=192.168.1.20/24", "os": "Debian 13", "collected_at": "2026-01-02T00:00:00Z", "ports": [
+            {"port": 3000, "scope": "ALL-IFACES", "process": "docker-proxy", "container": "grafana", "image": "grafana/grafana:13"}]})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.get("/api/v1/listeners", tok="wrong")
+        e.exception.close()
+        self.assertEqual(e.exception.code, 401)
+
     def test_scan_to_page_metrics_and_finding(self):
         root = os.path.join(self.lab.t, "fsroot")
         put(root, self.lab.home.lstrip("/") + "/.cache/pip/x", 2 * MIB)

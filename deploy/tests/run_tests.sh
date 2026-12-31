@@ -39,13 +39,13 @@ t "every host path the compose mounts exists" bash -c '
            ../svc/xdr/telemetry/grafana/provisioning ../svc/xdr/telemetry/grafana/dashboards \
            alertmanager/alertmanager.yml ../svc/cve-intel/config \
            ../svc/xdr/Dockerfile ../svc/dashboard/Dockerfile ../svc/cve-intel/Dockerfile \
-           ../svc/cve-intel/deploy/lab-entrypoint.py config/admin.config.json ../svc/admin/Dockerfile \
+           ../svc/cve-intel/deploy/lab-entrypoint.py config/admin.config.json config/homepage.config.json ../svc/homepage/Dockerfile ../svc/admin/Dockerfile \
            ../svc/admin/deploy/haproxy.cfg ../svc/admin/telemetry/rules ../svc/admin/telemetry/dashboards; do
     [ -e "$p" ] || { echo "missing: $p"; exit 1; }
   done'
 
 # --- the JSON configs parse and keep their secrets out
-t "container configs are valid JSON" python3 -c 'import json; [json.load(open(f)) for f in ("config/labxdr.config.json","config/dashboard.config.json","config/admin.config.json")]'
+t "container configs are valid JSON" python3 -c 'import json; [json.load(open(f)) for f in ("config/labxdr.config.json","config/dashboard.config.json","config/admin.config.json","config/homepage.config.json")]'
 t "no secret-looking literal in compose, configs or .env.example" bash -c '
   ! grep -nEi "(sk-[A-Za-z0-9]{16}|ghp_[A-Za-z0-9]{16}|xox[baprs]-[0-9]|discord(app)?\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]{20})" \
      '"$c"' .env.example config/*.json prometheus/prometheus.yml'
@@ -264,7 +264,7 @@ ports = {int(x) for x in re.findall(r\"^https?://\\{\\\$LAB_BIND\\}:(\\d+)\", si
 assert mapped == ports, (sorted(mapped), sorted(ports))
 for up in re.findall(r\"reverse_proxy ([a-z0-9-]+):\\d+\", site):
     assert up in cfg, up
-for ui in (\"admin\", \"grafana\", \"t3code\", \"t3-hermes\", \"forgejo\"):
+for ui in (\"admin\", \"grafana\", \"t3code\", \"t3-hermes\", \"forgejo\", \"homepage\"):
     assert [p[\"host_ip\"] for p in cfg[ui][\"ports\"] if p[\"target\"] != 22] == [\"127.0.0.1\"], (ui, cfg[ui][\"ports\"])
 for machine in (\"labxdr\", \"backup-server\", \"omniroute\", \"mcp\"):
     assert all(p[\"host_ip\"] == \"192.168.1.10\" for p in cfg[machine][\"ports\"]), machine
@@ -281,7 +281,7 @@ for n, s in cfg.items():
             assert v.get(\"read_only\"), n
 print(len(mapped), \"ports through Caddy\")"'
   # names (another proxy in front, LAB_*_PUBLIC_URL): every link the console and the dashboard show uses them
-  namesf=$(mktemp); sed -E 's#^(LAB_GRAFANA|LAB_FORGEJO|LAB_T3_HERMES|LAB_OMNIROUTE|LAB_CONSOLE|T3CODE)_PUBLIC_URL=.*#\1_PUBLIC_URL=https://\1.home.lan/#' "$httpsf" > "$namesf"
+  namesf=$(mktemp); sed -E 's#^(LAB_HOME|LAB_GRAFANA|LAB_FORGEJO|LAB_T3_HERMES|LAB_OMNIROUTE|LAB_CONSOLE|T3CODE)_PUBLIC_URL=.*#\1_PUBLIC_URL=https://\1.home.lan/#' "$httpsf" > "$namesf"
   t "browser links: the public URLs when set, else scheme://LAB_BIND:port" bash -c '
     for f in '"$httpsf"' '"$namesf"'; do
       docker compose --env-file "$f" --profile full --profile https --profile t3-hermes config --format json | python3 -I -c "
@@ -294,7 +294,7 @@ for svc, path, pkg in ((\"admin\", \"../svc/admin\", \"admin\"), (\"dashboard\",
     sys.path.insert(0, path)
     c = __import__(pkg + \".config\").config.load(\"config/%s.config.json\" % svc)
     links += [c[\"grafana\"]] + list(c[\"links\"].values()) if svc == \"admin\" else [t[\"url\"] for t in c[\"services\"] if t[\"url\"]]
-assert len(links) == 12, links
+assert len(links) == 13, links
 for u in links:
     assert \"\$\" not in u and \"//\" not in u[8:], u
     assert (\".home.lan\" in u and \"192.168\" not in u) if names else u.startswith(\"https://192.168.1.10:\"), u
@@ -350,7 +350,7 @@ t "the guides name one release, and the agent prompt keeps to the installer" bas
   [ "$(grep -ohE "download/v[0-9][^/]*/get.sh" ../README.md ../docs/INSTALL.md ../docs/AGENT-INSTALL.md | sort -u | wc -l)" = 1 ] &&
   grep -q "get.sh --yes --bind" ../docs/AGENT-INSTALL.md && ! grep -qE "sudo |--privileged|chmod 777" <(sed -n "/^\`\`\`text/,/^\`\`\`$/p" ../docs/AGENT-INSTALL.md)'
 t "the lab's images come from one registry setting; T3 Code (it holds Claude Code) is never published or pulled" bash -c '
-  [ "$(grep -cE "image: \\$\{LAB_IMAGE_REGISTRY:-ghcr\.io/omtoi101/homelab-xdr-kardinal\}/" docker-compose.yml)" = 8 ] &&
+  [ "$(grep -cE "image: \\$\{LAB_IMAGE_REGISTRY:-ghcr\.io/omtoi101/homelab-xdr-kardinal\}/" docker-compose.yml)" = 9 ] &&
   grep -A1 "image: lab-t3code:" docker-compose.yml | grep -q "pull_policy: never" && ! sed -n "/^images=/,/\"$/p" ../scripts/release.sh | grep t3code'
 
 rm -f /tmp/deploy-test.$$

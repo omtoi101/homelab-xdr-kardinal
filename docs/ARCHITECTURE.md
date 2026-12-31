@@ -86,6 +86,7 @@ flowchart LR
 | 30 | t3code (`omni-t2-brain`) -> ssh `hexstrike@kali` -> `hexstrike_mcp` -> 127.0.0.1:8888 | HexStrike's tools for T3 Code's desktop tier (MCP over an SSH session). Its API has no login, so it stays on kali's loopback; the key's forced command starts the MCP client or prints its status, only from the lab server. `T3CODE_HEXSTRIKE`; kali's side is `svc/t3code/hexstrike/kali-setup.sh` | 
 | 31 | VS Code -> t3code (:2222, SSH) | T3's "Open in VS Code": keys only, the server's own read-only `authorized_keys`; `sshd` runs as `t3` and is off without a key |
 | 32 | browser -> console's assistant -> OmniRoute; -> card -> your click -> labxdr / cardinal / settings / services | The chat panel of `svc/admin`. The model (its own fenced key `lab-admin`; local by default, Claude Haiku / Sonnet on request, masked and capped) gets read tools and *propose* tools, as JSON in its text. A proposal is a card the server writes from the data after its guardrails (`chatguard.py`, `guard.py`); a click makes the console's own handlers do exactly the stored card, with the guardrails again, the CSRF token, the password where it is needed and the audit entry. A new fix goes to `POST cardinal:8097/api/v1/proposals` (dry run for the card, real on the click), so labxdr re-validates it and asks for approval like any other | OpenAI chat API; JSON over HTTP | **built + tested** (scripted model, injection, swapped and replayed cards) |
+| 33 | labxdr + Prometheus + the services -> homepage -> browser | the start page (`svc/homepage`, opt-in profile `home`). It reads labxdr's `GET /api/v1/listeners` (read bearer: ports, process, container and image per host, from the audits; findings stay in labxdr), asks each port on the host's own private address once for its front page (one GET, no credential, 64 kB at most) and names the app from its catalogue; one fixed Prometheus query gives the hosts' load. An optional scan (`LAB_HOME_SCAN`, private networks only) covers machines without an agent. GET/HEAD only and no login: names, addresses and up/down, nothing else |
 
 ## Invariants
 
@@ -135,6 +136,7 @@ main
   svc/cardinal/             the AI fixer: plans fixes for what the XDR, Wazuh and cve-intel report; proposes only, you approve
   svc/t3code/               T3 Code: coding-agent workspaces (Claude Code, Codex, OpenCode, Hermes over ACP) over OmniRoute, paired devices only; opt-in rootless Docker-in-Docker sandboxes
   svc/forgejo/              Forgejo: the lab's git server (login-only), T3 Code's and Hermes' forge
+  svc/homepage/             the start page: every service in the lab on one page, found by itself; opt-in
   deploy/                   the whole server side as one compose stack; gen-secrets.sh, ingest.sh, smoke.sh, tests
   scripts/e2e.sh tests/e2e/ test prod: all services wired together, stress, Windows sidecar checker
 ```

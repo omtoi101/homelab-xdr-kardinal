@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash tests/run_tests.sh [core|audit|tldr|gateway|backup|claude-backup|dashboard|admin|hermes-omni|mcp|cardinal|t3code|forgejo|xdr|deploy|cve-intel|e2e|stress|all]      (default: core)
+# Usage: bash tests/run_tests.sh [core|audit|tldr|gateway|backup|claude-backup|dashboard|admin|hermes-omni|mcp|cardinal|t3code|forgejo|homepage|xdr|deploy|cve-intel|e2e|stress|all]      (default: core)
 #   core       contracts + bridge + cross-service checks (seconds, stdlib only)
 #   audit      svc/xdr/audit only: the host audit scripts the XDR agent runs (26 checks against mocks; part of `xdr` too)
 #   tldr       svc/tldr   (mock llama servers with hard context limits, CLI, TUI, pty; ~20 s)
@@ -12,6 +12,7 @@
 #   t3code     svc/t3code (T3 Code: OmniRoute instances, settings merge, pairing redaction, sandbox wrapper vs fake docker,
 #              the Hermes ACP bridge vs a fake hermes, the Forgejo login vs a mock Forgejo; ~10 s)
 #   forgejo    svc/forgejo (the lab's git server: hardening, secrets, account set-up; the real image when Docker has it)
+#   homepage   svc/homepage (the start page: server, page logic with node, and in a browser with playwright-core + Chromium)
 #   deploy     deploy/ unified compose stack: LAN-bind + secret guards, gen-secrets, `docker compose config` (no containers)
 #   xdr        svc/xdr    (agent + controller over HTTP vs mock Discord/Slack/LLM, stress + fuzz, and its audit scripts; ~1 min)
 #   backup     svc/backup, including claude/ (needs shellcheck, python3)
@@ -46,12 +47,12 @@ case "$which" in
   gateway) step gateway gateway;;
   backup) step backup backup;;
   claude-backup) step claude-backup small backup/claude;;
-  tldr|xdr|dashboard|admin|hermes-omni|mcp|cardinal|t3code|forgejo) step "$which" small "$which";;
+  tldr|xdr|dashboard|admin|hermes-omni|mcp|cardinal|t3code|forgejo|homepage) step "$which" small "$which";;
   deploy) step deploy deploy;;
   cve-intel) step cve-intel cve_intel;;
   e2e) step e2e e2e;;
   stress) step stress stress;;
-  all) step core core; step tldr small tldr; step gateway gateway; step backup backup; for n in dashboard admin hermes-omni mcp cardinal t3code forgejo xdr; do step "$n" small "$n"; done; step deploy deploy; step cve-intel cve_intel; step e2e e2e; step stress stress;;
+  all) step core core; step tldr small tldr; step gateway gateway; step backup backup; for n in dashboard admin hermes-omni mcp cardinal t3code forgejo homepage xdr; do step "$n" small "$n"; done; step deploy deploy; step cve-intel cve_intel; step e2e e2e; step stress stress;;
   *) echo "unknown suite: $which"; exit 2;;
 esac
 echo; [ "$fail" -eq 0 ] && echo "ALL SELECTED SUITES PASSED" || echo "SOME SUITES FAILED"

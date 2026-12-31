@@ -13,6 +13,7 @@ A part counts as done when its tests pass and it has run on real hosts.
 | CVE detection for the software your hosts run | done (`svc/cve-intel`, version-checked matches) |
 | AI overview and proposed fixes | done (`svc/cardinal`); local models first |
 | Scheduled backups, home sync, desktop sync with a source you choose | done |
+| Start page: every service in the lab, found from the audits or a scan | new (`svc/homepage`), opt-in |
 | Shared memory for AI clients | not started |
 
 ## Open

@@ -1416,6 +1416,29 @@ class Controller:
             out[h].sort(key=lambda f: (SEV_RANK.get(f.get("severity"), 9), str(f.get("area"))))
         return out
 
+    def listeners(self):
+        """The TCP ports each host serves beyond itself, from its latest audits (svc/homepage makes the start page of
+        them). Loopback ports are left out; findings and everything else in the report stay here."""
+        out = {}
+        for p in self.store.latest_reports():
+            d = read_json(p, {})
+            if not isinstance(d, dict):
+                continue
+            facts = d.get("facts") if isinstance(d.get("facts"), dict) else {}
+            h = out.setdefault(p.parent.name, {"host": p.parent.name, "ips": "", "os": "", "collected_at": "", "ports": {}})
+            if str(d.get("collected_at", "")) >= h["collected_at"]:
+                h.update(ips=str(facts.get("ips") or "")[:2000], os=str(facts.get("os") or "")[:200], collected_at=str(d.get("collected_at", ""))[:40])
+            for l in (d.get("listeners") or [])[:2000]:
+                if not isinstance(l, dict) or l.get("proto") != "tcp" or l.get("scope") == "loopback" or not isinstance(l.get("port"), int):
+                    continue
+                new = {k: str(l.get(k) or "")[:200] for k in ("scope", "process", "container", "image")}
+                old = h["ports"].setdefault(l["port"], {"port": l["port"], **new})
+                if new["scope"] == "ALL-IFACES":
+                    old["scope"] = "ALL-IFACES"
+                for k in ("process", "container", "image"):
+                    old[k] = old[k] or new[k]
+        return {"hosts": [dict(h, ports=[h["ports"][n] for n in sorted(h["ports"])]) for _, h in sorted(out.items())]}
+
     def summary(self):
         with self.store.lock:
             hosts = {}
