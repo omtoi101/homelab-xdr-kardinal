@@ -3,7 +3,9 @@
 ## What you are trusting
 
 - **The server.** Agents run as root on your hosts and, by default, update themselves from the server's `labxdr` image. Whoever
-  controls the server or that image can run code on those hosts. Add a host with `--no-auto-update` if you do not want that.
+  controls the server or that image can run code on those hosts. Unless you build it yourself, the image comes from this
+  project's registry on ghcr.io, when you run `docker compose pull`; `LAB_IMAGE_TAG` pins a release. Add a host with
+  `--no-auto-update` if you do not want that.
 - **The console password.** It approves changes. Impactful ones ask for it again.
 - **Your model.** With AI on, findings, redacted, go to the model server you name. Claude is used only with your API key, and
   home paths and addresses are masked first. A model can only propose from a fixed list; it cannot approve or run anything.

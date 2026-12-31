@@ -19,13 +19,15 @@ Wazuh, the AI and chat are each optional.
 On a Linux server with [Docker](https://docs.docker.com/engine/install/) (with its compose plugin), Python 3.8+ and `curl`:
 
 ```bash
-git clone https://github.com/omtoi101/homelab-xdr-kardinal
-cd homelab-xdr-kardinal
-./install.sh
+curl -fsSL https://github.com/omtoi101/homelab-xdr-kardinal/releases/download/v0.1.0-beta.1/get.sh | bash
 ```
 
+This downloads the [release](https://github.com/omtoi101/homelab-xdr-kardinal/releases), checks its SHA-256, unpacks it into
+`./homelab-xdr-kardinal` and runs its `install.sh`. To build from source instead, clone the repository and run
+`./install.sh --build`.
+
 It asks which address to listen on, which parts you want and, optionally, for your AI model. Then it makes every password,
-builds and starts the stack, and waits until everything is healthy. At the end it prints the addresses.
+downloads and starts the stack, and waits until everything is healthy. At the end it prints the addresses.
 `./install.sh --passwords` shows the logins:
 
 | | Address | User | Password |
@@ -111,4 +113,6 @@ bash scripts/release-check.sh      # nothing personal or secret in the tree
 
 ## Licence
 
-No licence has been chosen yet, so for now all rights are reserved.
+[GNU Affero General Public License, version 3](LICENSE) (`AGPL-3.0-only`). You may use, change and share it, also commercially.
+If you pass on a copy, or let others use your changed version over a network, you must offer them its source under the same
+licence. The third-party images the stack downloads keep their own licences.

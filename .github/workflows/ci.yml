@@ -27,7 +27,7 @@ jobs:
       - name: xdr installers (root, systemctl mocked; throwaway runner)
         timeout-minutes: 10      # apt on the runner can hang: fail fast instead of holding the job for hours
         run: sudo LABXDR_INSTALL_TEST=1 bash svc/xdr/tests/install_test.sh
-      - run: shellcheck -S warning install.sh scripts/*.sh tests/run_tests.sh svc/dashboard/tests/*.sh svc/admin/tests/*.sh svc/hermes-omni/*.sh svc/hermes-omni/tests/*.sh svc/mcp/tests/*.sh svc/t3code/t3-sandbox svc/t3code/lab-gh svc/t3code/hexstrike/kali-setup.sh svc/t3code/hermes/seed.sh svc/t3code/hermes/services.d/t3-acp-bridge/run svc/t3code/tests/*.sh svc/forgejo/lab-forgejo svc/forgejo/tests/*.sh deploy/*.sh deploy/tests/*.sh svc/xdr/deploy/*.sh svc/xdr/tests/*.sh
+      - run: shellcheck -S warning install.sh scripts/*.sh scripts/get.sh.in tests/run_tests.sh svc/dashboard/tests/*.sh svc/admin/tests/*.sh svc/hermes-omni/*.sh svc/hermes-omni/tests/*.sh svc/mcp/tests/*.sh svc/t3code/t3-sandbox svc/t3code/lab-gh svc/t3code/hexstrike/kali-setup.sh svc/t3code/hermes/seed.sh svc/t3code/hermes/services.d/t3-acp-bridge/run svc/t3code/tests/*.sh svc/forgejo/lab-forgejo svc/forgejo/tests/*.sh deploy/*.sh deploy/tests/*.sh svc/xdr/deploy/*.sh svc/xdr/tests/*.sh
 
   cve-intel:
     runs-on: ubuntu-latest
