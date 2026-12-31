@@ -87,7 +87,7 @@ class Fake:
                                        "usage": {"prompt_tokens": 1000, "completion_tokens": 200, "total_tokens": 1200}, "model": body["model"]})
 
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
 
 
@@ -107,7 +107,7 @@ class Base(unittest.TestCase):
         self.addCleanup(p.stop)
         self.mcp = server.build()
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(self.mcp, self.toks, {"https://allowed.example"}))
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         self.addCleanup(self.srv.shutdown)
         self.url = f"http://127.0.0.1:{self.srv.server_address[1]}/mcp"
         self.n = 0

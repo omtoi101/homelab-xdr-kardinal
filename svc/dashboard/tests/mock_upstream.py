@@ -61,7 +61,7 @@ class MockUpstream:
         self.srv.cfg = {"routes": routes, "token": token, "sleep": sleep}
         self.port = self.srv.server_address[1]
         self.base = f"http://127.0.0.1:{self.port}"
-        self._t = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        self._t = threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
 
     def __enter__(self):
         self._t.start()

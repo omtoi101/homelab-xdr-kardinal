@@ -1,50 +1,89 @@
+# Minutes are metered (each job bills whole minutes, Windows double), so:
+# - `plan` (scripts/ci_plan.py) leaves out the jobs a change cannot affect, and all of them when a merge to main has
+#   exactly the files its pull request already passed with. In doubt it runs everything; so does a manual or repeated run.
+# - a new push to a pull request cancels the run of the previous one.
+# - suites run side by side on one runner instead of one after another.
 name: ci
 on:
   push: {branches: [main]}
   pull_request: {branches: [main]}
+  workflow_dispatch:
 permissions: {contents: read}
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {contents: read, actions: read, pull-requests: read}
+    outputs:
+      suites: ${{ steps.plan.outputs.suites }}
+      services: ${{ steps.plan.outputs.services }}
+      cve: ${{ steps.plan.outputs.cve }}
+      e2e: ${{ steps.plan.outputs.e2e }}
+      frontend: ${{ steps.plan.outputs.frontend }}
+      console: ${{ steps.plan.outputs.console }}
+      stack: ${{ steps.plan.outputs.stack }}
+      py38: ${{ steps.plan.outputs.py38 }}
+      windows: ${{ steps.plan.outputs.windows }}
+    steps:
+      - uses: actions/checkout@v5
+        with: {fetch-depth: 2}      # a pull request's merge commit and its base
+      - id: plan
+        run: python3 scripts/ci_plan.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+
   core-and-shell-services:
+    needs: plan
+    if: needs.plan.outputs.suites == 'true'
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck perl jq restic
-      - run: bash tests/run_tests.sh core
-      - run: bash tests/run_tests.sh tldr
-      - run: bash tests/run_tests.sh gateway
-      - run: bash tests/run_tests.sh backup     # includes claude/
-      - run: bash tests/run_tests.sh dashboard
-      - run: bash tests/run_tests.sh admin
-      - run: bash tests/run_tests.sh hermes-omni
-      - run: bash tests/run_tests.sh mcp
-      - run: bash tests/run_tests.sh cardinal
-      - run: bash tests/run_tests.sh t3code
-      - run: sudo -E env PATH="$PATH" bash tests/run_tests.sh t3code    # shell suites run as root too
-      - run: bash tests/run_tests.sh forgejo
-      - run: (cd svc/homepage && npm i --no-save --no-audit --no-fund playwright-core) && CHROMIUM=$(command -v google-chrome) bash tests/run_tests.sh homepage
-      - run: bash tests/run_tests.sh xdr        # includes audit/
-      # the unified compose stack (deploy/): static guards + `docker compose config` (runners ship the compose plugin)
-      - run: bash tests/run_tests.sh deploy
+      # on their own: they read files the xdr and admin suites regenerate. deploy = static guards + `docker compose config`
+      - run: bash tests/run_tests.sh -j 2 core deploy
+      - if: needs.plan.outputs.services == 'true'
+        run: cd svc/homepage && npm i --no-save --no-audit --no-fund playwright-core
+      # every service suite, the longest first; backup includes claude/, xdr includes audit/
+      - if: needs.plan.outputs.services == 'true'
+        run: CHROMIUM=$(command -v google-chrome) bash tests/run_tests.sh -j 3 xdr backup admin dashboard homepage tldr mcp cardinal t3code gateway hermes-omni forgejo
+      - if: needs.plan.outputs.services == 'true'
+        run: sudo -E env PATH="$PATH" bash tests/run_tests.sh t3code    # shell suites run as root too
       - name: xdr installers (root, systemctl mocked; throwaway runner)
+        if: needs.plan.outputs.services == 'true'
         timeout-minutes: 10      # apt on the runner can hang: fail fast instead of holding the job for hours
         run: sudo LABXDR_INSTALL_TEST=1 bash svc/xdr/tests/install_test.sh
       - run: shellcheck -S warning install.sh scripts/*.sh scripts/get.sh.in tests/run_tests.sh svc/dashboard/tests/*.sh svc/admin/tests/*.sh svc/hermes-omni/*.sh svc/hermes-omni/tests/*.sh svc/mcp/tests/*.sh svc/t3code/t3-sandbox svc/t3code/lab-gh svc/t3code/hexstrike/kali-setup.sh svc/t3code/hermes/seed.sh svc/t3code/hermes/services.d/t3-acp-bridge/run svc/t3code/tests/*.sh svc/forgejo/lab-forgejo svc/forgejo/tests/*.sh svc/homepage/tests/*.sh deploy/*.sh deploy/tests/*.sh svc/xdr/deploy/*.sh svc/xdr/tests/*.sh
 
-  cve-intel:
+  cve-intel-and-e2e:
+    # one job: both need cve-intel's requirements. e2e = every service wired together through the spool and the bridge,
+    # cve-intel served for real; plus stress + fuzz
+    needs: plan
+    if: needs.plan.outputs.e2e == 'true'
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     env: {GITHUB_TOKEN: ""}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
-        with: {python-version: "3.13"}
+        with: {python-version: "3.13", cache: pip, cache-dependency-path: svc/cve-intel/requirements*.txt}
       - run: pip install -r svc/cve-intel/requirements.txt -r svc/cve-intel/requirements-dev.txt
-      - run: bash tests/run_tests.sh cve-intel
+      - if: needs.plan.outputs.cve == 'true'
+        run: bash tests/run_tests.sh cve-intel
       # with cve-intel's requirements present, the core suite also proves bridge watchlist -> cve-intel's own model
       - run: bash tests/run_tests.sh core
+      - run: bash scripts/e2e.sh --stress
 
   cve-intel-frontend:
     # cve-intel's React SPA ships inside its image. CI never built it, which is how frontend/src/lib/ could be missing
     # from git (never added upstream) without anyone noticing: the image could not build anywhere.
+    needs: plan
+    if: needs.plan.outputs.frontend == 'true'
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     defaults: {run: {working-directory: svc/cve-intel/frontend}}
     steps:
@@ -57,6 +96,9 @@ jobs:
 
   console-browser:
     # every page of the console against WCAG 2.2 AA, both themes and a phone, then keyboard, focus and announcements
+    needs: plan
+    if: needs.plan.outputs.console == 'true'
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -70,46 +112,42 @@ jobs:
     # and the links between them (dashboard -> labxdr read API, Prometheus -> every target with its bearer file, the
     # admin panel's settings applied end to end, control through the socket proxy and its allowlist), tear it down;
     # then build the cve-intel image the `cve` profile uses (SPA included).
+    needs: plan
+    if: needs.plan.outputs.stack == 'true'
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - run: bash deploy/smoke.sh
       # the same build the `cve` profile runs (compose `build: ../svc/cve-intel`). Plain `docker build`: compose would
       # first interpolate the stack's required tokens, which a CI checkout has no .env for.
-      - run: docker build -t cve-intel:ci svc/cve-intel
-
-  e2e:
-    # every service wired together through the spool and the bridge, cve-intel served for real; plus stress + fuzz
-    runs-on: ubuntu-latest
-    env: {GITHUB_TOKEN: ""}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with: {python-version: "3.13"}
-      - run: pip install -r svc/cve-intel/requirements.txt
-      - run: bash scripts/e2e.sh --stress
+      - if: needs.plan.outputs.cve == 'true'
+        run: docker build -t cve-intel:ci svc/cve-intel
 
   bridge-python38:
     # glue is promised to run on Python 3.8+ (stdlib only)
+    needs: plan
+    if: needs.plan.outputs.py38 == 'true'
+    timeout-minutes: 15
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: {python-version: "3.8"}
       - run: python -I -m unittest discover -s tests -p 'test_*.py'
-      - name: xdr agent + controller on Python 3.8
+      - name: xdr agent + controller, dashboard and admin panel on Python 3.8 (side by side)
         run: |
-          python -I svc/xdr/tests/test_xdr.py
-          python -I svc/xdr/tests/test_runtime.py
-      - name: dashboard and admin panel on Python 3.8
-        run: |
-          python -I svc/dashboard/tests/test_dashboard.py
-          python -I svc/admin/tests/test_admin.py
-          python -I svc/admin/tests/test_chat.py
+          # shellcheck disable=SC2016
+          printf '%s\n' svc/xdr/tests/test_xdr.py svc/xdr/tests/test_runtime.py svc/dashboard/tests/test_dashboard.py \
+            svc/admin/tests/test_admin.py svc/admin/tests/test_chat.py |
+            xargs -P 3 -I{} bash -c 'log=$(mktemp); python -I {} >"$log" 2>&1; rc=$?; { [ $rc -eq 0 ] && tail -4 "$log" || cat "$log"; echo "--- {}: exit $rc"; }; [ $rc -eq 0 ]'
 
   windows-audit:
     # the desktop (192.168.1.40) is Windows 11: parse AND run lab-audit.ps1 on a real Windows host,
     # under Windows PowerShell 5.1 (what Windows ships) and PowerShell 7, then feed the sidecar to the bridge
+    needs: plan
+    if: needs.plan.outputs.windows == 'true'
+    timeout-minutes: 15
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5

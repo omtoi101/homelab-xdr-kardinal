@@ -328,7 +328,7 @@ class Forgejo:
                 self._send(401)
 
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         self.url = "http://127.0.0.1:%d" % self.srv.server_address[1]
 
     def ids(self):

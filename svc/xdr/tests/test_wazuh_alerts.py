@@ -263,7 +263,7 @@ class ClientTls(unittest.TestCase):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(os.path.join(cls.d, "srv.pem"), os.path.join(cls.d, "srv.key"))
         cls.srv.socket = ctx.wrap_socket(cls.srv.socket, server_side=True)
-        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        threading.Thread(target=cls.srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         cls.url = f"https://127.0.0.1:{cls.srv.server_address[1]}"
         Path(cls.d, "idx").write_text("idx-pw\n")
         Path(cls.d, "api").write_text("api-pw\n")

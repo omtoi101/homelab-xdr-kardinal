@@ -42,7 +42,7 @@ class Dash:
         cfg = config.merge(config.DEFAULTS, dict({"listen": "127.0.0.1:0", "services": []}, **over))
         self.srv = server.make_server(cfg)
         self.port = self.srv.server_address[1]
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
 
     def get(self, path, method="GET", headers=None, timeout=30):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
