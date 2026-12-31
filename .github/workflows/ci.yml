@@ -28,7 +28,7 @@ jobs:
       py38: ${{ steps.plan.outputs.py38 }}
       windows: ${{ steps.plan.outputs.windows }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
         with: {fetch-depth: 2}      # a pull request's merge commit and its base
       - id: plan
         run: python3 scripts/ci_plan.py
@@ -42,7 +42,7 @@ jobs:
     timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck perl jq restic
       # on their own: they read files the xdr and admin suites regenerate. deploy = static guards + `docker compose config`
       - run: bash tests/run_tests.sh -j 2 core deploy
@@ -68,7 +68,7 @@ jobs:
     runs-on: ubuntu-latest
     env: {GITHUB_TOKEN: ""}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with: {python-version: "3.13", cache: pip, cache-dependency-path: svc/cve-intel/requirements*.txt}
       - run: pip install -r svc/cve-intel/requirements.txt -r svc/cve-intel/requirements-dev.txt
@@ -87,7 +87,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults: {run: {working-directory: svc/cve-intel/frontend}}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - uses: actions/setup-node@v5
         with: {node-version: "22", cache: npm, cache-dependency-path: svc/cve-intel/frontend/package-lock.json}
       - run: npm ci --no-audit --no-fund
@@ -101,7 +101,7 @@ jobs:
     timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - uses: actions/setup-node@v5
         with: {node-version: "22"}
       - run: npm i --no-save --no-audit --no-fund playwright-core@1 axe-core@4
@@ -117,7 +117,7 @@ jobs:
     timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - run: bash deploy/smoke.sh
       # the same build the `cve` profile runs (compose `build: ../svc/cve-intel`). Plain `docker build`: compose would
       # first interpolate the stack's required tokens, which a CI checkout has no .env for.
@@ -131,7 +131,7 @@ jobs:
     timeout-minutes: 15
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with: {python-version: "3.8"}
       - run: python -I -m unittest discover -s tests -p 'test_*.py'
@@ -150,7 +150,7 @@ jobs:
     timeout-minutes: 15
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with: {python-version: "3.13"}
       - name: parse (no syntax errors)
