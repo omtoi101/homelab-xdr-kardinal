@@ -332,6 +332,10 @@ class Backups:
                     why = "" if rep.get("ready") or not hs.get("has_agent") else f" (the agent says: {rep.get('why') or 'not ready'})"
                     if cur and cur.get("schedule") == want[m] and cur.get("role") == role:
                         text = f"what the {LABEL[m]} on {host} includes or keeps was changed in the console; it applies once you approve" + why
+                    elif cur:
+                        was, now = (" as ".join(x for x in (s, {"publish": "the source", "sync": "a copy"}.get(r)) if x)
+                                    for s, r in ((cur.get("schedule"), cur.get("role")), (want[m], role)))
+                        text = f"{LABEL[m]} on {host} changes from {was} to {now}" + why
                     else:
                         text = (f"{LABEL[m]} is switched on for {host} but not scheduled there"
                                 + (f" ({role} role)" if role else "") + f"; it would run {want[m]}" + why)
@@ -393,6 +397,10 @@ class Backups:
         with self.ctl.store.lock:
             hosts = {h: hs.get("backup") or {} for h, hs in self.ctl.store.state["hosts"].items() if HOST_RE.match(str(h))}
             agents = {h for h, hs in self.ctl.store.state["hosts"].items() if hs.get("has_agent")}
+            acts = self.ctl.store.state["actions"]
+            # what was asked for each difference, so the page never says "waiting for you" about something that is not
+            asked = {(a["host"], a["args"]["mode"]): {"id": a["id"], "state": acts[a["id"]]["state"]}
+                     for a, _f, _k in self.proposals() if a["id"] in acts}
         out = {"hosts": {}, "settings": {k: c[k] for k in ("schedule", "desktop_source", "keep", "full_exclude", "sync_paths",
                                                            "sync_exclude", "sync_max_mb")},
                "defaults": {"keep": DEFAULT_KEEP, "sync_exclude": SYNC_EXCLUDE, "deny": list(DENY)},
@@ -408,9 +416,11 @@ class Backups:
                 last = (rep.get("last") or {}).get(m) or {}
                 opts, _ = options_for(c, m)
                 cur = sched.get(m)
+                role = ("publish" if h == c["desktop_source"] else "sync") if m == "desktop" else None
                 modes[m] = {"want": want[m], "scheduled": cur.get("schedule") if cur else None,
-                            "current": bool(cur) and cur.get("schedule") == want[m] and (
+                            "current": bool(cur) and cur.get("schedule") == want[m] and cur.get("role") == role and (
                                 "options_sha" not in cur or opts is None or cur["options_sha"] == options_sha(opts)),
+                            "request": asked.get((h, m)),
                             "last": {k: last.get(k) for k in ("ok", "time", "files", "bytes", "note", "snapshot")} if last else None,
                             "last_success": (rep.get("last_success") or {}).get(m)}
             out["hosts"][h] = {"agent": h in agents, "ready": rep.get("ready"), "why": rep.get("why"), "modes": modes,

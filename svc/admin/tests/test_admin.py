@@ -663,8 +663,21 @@ class Console(Base):
         self.assertIn("<title>lab console</title>", html)
         self.assertIn('id="usr"', html); self.assertIn('id="pwd"', html); self.assertIn('type="password"', html)
         self.assertIsNone(re.search(r"\sstyle=", html), "no inline style attributes: the CSP allows only the nonce'd stylesheet")
-        for page in ("overview", "hosts", "actions", "activity", "security", "backups", "services", "settings", "audit"):
+        for page in ("overview", "hosts", "actions", "changes", "activity", "security", "backups", "services", "settings", "audit"):
             self.assertIn(f'["{page}",', html, page)
+
+    def test_the_page_has_what_a_keyboard_or_a_screen_reader_needs(self):
+        """The cheap part, on every run; tests/browser.mjs checks every page in a real browser."""
+        html = self.lab.req("/")[1]
+        for need in ('<html lang="en">', '<main id="main"', '<nav id="nav" aria-label=', 'data-act="skip"', 'id="say" class="sr" role="status"', 'id="lerr" role="alert"',
+                     ":focus-visible{outline", "prefers-reduced-motion", 'aria-current="page"'):
+            self.assertIn(need, html)
+        self.assertNotIn('aria-label="your password" ${dis}>\n', html)
+
+    def test_your_own_changes_and_security_fixes_share_one_decide_route(self):
+        html = self.lab.req("/")[1]
+        self.assertIn("function changesPage(", html)
+        self.assertEqual(set(re.findall(r'api\("(/api/xdr/[a-z]*decide[a-z]*)"', html)), {"/api/xdr/decide"}, "two views, one gate")
 
     def test_lab_data_comes_from_the_internal_dashboard(self):
         L = self.lab

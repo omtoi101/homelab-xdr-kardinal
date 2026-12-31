@@ -240,6 +240,11 @@ class Overview(Clean):
             self.assertEqual(o["headline"]["hosts_total"], 4)
             self.assertEqual(o["headline"]["open_actions"], 2)
             self.assertEqual(o["headline"]["awaiting_approval"], 1)      # only state=awaiting counts
+            self.assertEqual(o["headline"]["awaiting_lab"], 0)
+            lab = dict(XDR_SUMMARY, open_actions=XDR_SUMMARY["open_actions"] + [{"id": "0a1b2c", "host": "gpu1", "verb": "config.change", "tier": 1, "state": "awaiting", "severity": "LOW", "finding": "x", "lane": "lab"}])
+            m.srv.cfg["routes"]["/api/v1/summary"] = lab
+            h = sources.build_overview(cfg)["headline"]
+            self.assertEqual((h["awaiting_approval"], h["awaiting_lab"]), (2, 1), "the console counts its two decision pages apart")
             self.assertEqual(o["headline"]["services_up"], 1)
             self.assertTrue(o["events"]["available"])
             self.assertTrue(o["generated_at"].endswith("Z"))
@@ -389,7 +394,7 @@ class Untrusted(Clean):
         self.assertEqual(doc["hosts"]["b"]["findings"], {"MED": 2})             # junk counts dropped, never a crash
         self.assertFalse(doc["hosts"]["b"]["has_agent"])                         # only a real true counts
         self.assertIsNone(doc["hosts"]["b"]["os"])
-        self.assertEqual(doc["open_actions"], [{"id": "5", "host": "?", "verb": "?", "tier": 0, "state": "?", "severity": None, "finding": "", "verify": None}])
+        self.assertEqual(doc["open_actions"], [{"id": "5", "host": "?", "verb": "?", "tier": 0, "state": "?", "severity": None, "finding": "", "verify": None, "lane": "security"}])
 
     def test_non_object_answers_degrade(self):
         for body in ([], "x", 5, None):

@@ -506,7 +506,7 @@ class Tools:
         clean, diff, pw, warn, version = self.setting_changes(target, changes)
         svc = self.ctl.store.target(target)["service"]
         labels = {s["key"]: s["label"] for s in schema.SETTINGS[target]}
-        note = "What changes on a host then waits for your approval in Needs you." if any(c["key"].startswith("backup.") for c in diff) else ""
+        note = "What changes on a host then waits for your approval in Lab changes." if any(c["key"].startswith("backup.") for c in diff) else ""
         return self._shown(self._card("setting", f"Change {len(diff)} setting{'s' if len(diff) > 1 else ''} of {target}", [["Then", f"{svc} restarts to use {'them' if len(diff) > 1 else 'it'}"]],
                                       {"target": target, "changes": clean, "expect": version}, args.get("why"), warning=" ".join(x + "." for x in warn) or note, password=pw,
                                       button="Save and restart", diff=[dict(c, label=labels.get(c["key"], c["key"])) for c in diff]))

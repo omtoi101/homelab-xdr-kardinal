@@ -363,7 +363,8 @@ def clean_summary(val, silent_after=900):
             continue
         acts.append({"id": _text(a.get("id"), 40) or "?", "host": _text(a.get("host"), 64) or "?", "verb": _text(a.get("verb"), 60) or "?",
                      "tier": _count(a.get("tier")), "state": _text(a.get("state"), 30) or "?", "severity": _sev(a.get("severity")),
-                     "finding": _text(a.get("finding"), 200) or "", "verify": _text(a.get("verify"), 30)})
+                     "finding": _text(a.get("finding"), 200) or "", "verify": _text(a.get("verify"), 30),
+                     "lane": "lab" if a.get("lane") == "lab" else "security"})      # which decision page of the console shows it
     return {"hosts": hosts, "open_actions": acts}
 
 
@@ -477,6 +478,7 @@ def build_overview(cfg):
         "agents_silent": agents_silent,
         "open_actions": len(open_actions),
         "awaiting_approval": len(awaiting),
+        "awaiting_lab": sum(1 for a in awaiting if a.get("lane") == "lab"),      # of those, on the console's Lab changes page
         "services_up": sum(1 for s in items if s.get("up")),
         "services_total": len(items),
     }

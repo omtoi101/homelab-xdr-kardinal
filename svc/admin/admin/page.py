@@ -1,4 +1,4 @@
-"""The lab console's single page (svc/admin): status, hosts (and one page per host), needs-you, activity, security (findings,
+"""The lab console's single page (svc/admin): status, hosts (and one page per host), needs-you (security fixes), lab changes (what you switched here), activity, security (findings,
 CVEs from cve-intel, cve-intel's sources), backups, services, settings, audit log. No build step and no external assets;
 every dynamic value goes through esc(). The Content-Security-Policy allows only this page's own nonce'd script and
 style: no inline handlers (clicks are delegated from data-act) and no inline style attributes (bars are SVG). Every
@@ -12,13 +12,18 @@ HTML = r"""<!doctype html>
 <style nonce="__NONCE__">
 :root{color-scheme:dark;--bg:#0e1117;--surface:#151a22;--fg:#e8ebf1;--fg2:#b3bccb;--mut:#8590a3;--line:rgba(255,255,255,.08);
   --acc:#7aa2ff;--acc-bg:rgba(122,162,255,.12);--ok:#4cc38a;--ok-bg:rgba(76,195,138,.12);--warn:#e7b04a;--warn-bg:rgba(231,176,74,.12);
-  --bad:#f0666a;--bad-bg:rgba(240,102,106,.12);--chip:rgba(255,255,255,.06);--hover:rgba(255,255,255,.035);--shadow:none}
+  --bad:#f0666a;--bad-bg:rgba(240,102,106,.12);--chip:rgba(255,255,255,.06);--hover:rgba(255,255,255,.035);--shadow:none;--on-acc:#0e1117}
 /* dark by default; light only when chosen (the theme button, remembered in this browser) */
-:root[data-theme=light]{color-scheme:light;--bg:#f5f6f8;--surface:#fff;--fg:#151a24;--fg2:#4a5468;--mut:#6b7588;--line:#e4e7ec;--acc:#3563e9;--acc-bg:#eaf0ff;
-  --ok:#14804a;--ok-bg:#e7f6ee;--warn:#a86207;--warn-bg:#fdf3e2;--bad:#c4312f;--bad-bg:#fdecec;--chip:#eef1f5;--hover:#f3f5f8;--shadow:0 1px 2px rgba(16,24,40,.06)}
+:root[data-theme=light]{color-scheme:light;--bg:#f5f6f8;--surface:#fff;--fg:#151a24;--fg2:#4a5468;--mut:#596478;--line:#e4e7ec;--acc:#2b56d4;--acc-bg:#eaf0ff;
+  --ok:#0f6b3d;--ok-bg:#e7f6ee;--warn:#8a5005;--warn-bg:#fdf3e2;--bad:#b52a28;--bad-bg:#fdecec;--chip:#eef1f5;--hover:#f3f5f8;--shadow:0 1px 2px rgba(16,24,40,.06);--on-acc:#fff}
 *{box-sizing:border-box}html,body{height:100%}
 body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg)}
 a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
+/* keyboard: every control shows where the focus is; the page heading takes it after a page change, without a ring */
+a:focus-visible,button:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--acc)!important;outline-offset:2px}h1:focus{outline:0!important}
+.sr{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+button.skip{position:fixed;left:12px;top:-60px;z-index:40}button.skip:focus{top:10px}
+p .lnk,p a,li .lnk,.msg .lnk,.msg a,.who .lnk{text-decoration:underline;text-underline-offset:2px}
 svg.ico{width:16px;height:16px;flex:none;vertical-align:-3px}
 .shell{display:flex;min-height:100vh}
 aside{width:236px;flex:none;background:var(--surface);border-right:1px solid var(--line);display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
@@ -39,10 +44,10 @@ aside nav{flex:1;overflow-y:auto;padding:10px}
 .live{font-size:12px;color:var(--mut);display:flex;align-items:center;gap:6px;white-space:nowrap}.dot{width:7px;height:7px;border-radius:50%;background:var(--ok)}
 .content{padding:20px 24px 40px;max-width:1440px;width:100%}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px;box-shadow:var(--shadow);min-width:0}
-.card h2{font-size:14px;margin:0 0 12px;font-weight:650;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.card h2 .who{font-weight:400}
+.card h2,.card h3.ch{font-size:14px;color:var(--fg);text-transform:none;letter-spacing:0;margin:0 0 12px;font-weight:650;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.card h2 .who,.card h3.ch .who{font-weight:400}
 .card>p:first-of-type{margin-top:0}
-h3{font-size:11px;margin:18px 0 8px;color:var(--mut);text-transform:uppercase;letter-spacing:.06em}
+h3,h2.grp{font-size:11px;font-weight:700;margin:18px 0 8px;color:var(--mut);text-transform:uppercase;letter-spacing:.06em}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
 .kpi{display:block;width:100%;text-align:left;font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;box-shadow:var(--shadow)}
 .kpi span{display:block;color:var(--mut);font-size:12px;font-weight:500}.kpi b{display:block;font-size:26px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums}
@@ -72,13 +77,13 @@ th button.srt::after{content:"↕";opacity:.35}th.asc button.srt::after{content:
 button.pill{cursor:pointer}button.pill:hover,button.pill:focus-visible{outline:1px solid currentColor}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}.who{color:var(--mut);font-size:12px}.nw{white-space:nowrap}
 button.b{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surface);color:var(--fg);padding:6px 12px;border-radius:8px;cursor:pointer;font:inherit;font-size:13px;white-space:nowrap}
-button.b:hover{border-color:var(--acc)}button.b.pri{background:var(--acc);border-color:var(--acc);color:#fff}button.b.dan{color:var(--bad)}button.b:disabled{opacity:.45;cursor:not-allowed}
-button.b.sm{padding:3px 9px;font-size:12px}.who.sub{margin:-2px 0 6px 70px}button.b.menu{display:none}
+button.b:hover{border-color:var(--acc)}button.b.pri{background:var(--acc);border-color:var(--acc);color:var(--on-acc)}button.b.dan{color:var(--bad)}button.b:disabled{opacity:.45;cursor:not-allowed}
+details{margin:10px 0}summary{cursor:pointer;min-height:24px}details dl.kv{margin:6px 0}button.b.sm{padding:3px 9px;font-size:12px}.who.sub{margin:-2px 0 6px 70px}button.b.menu{display:none}
 .card p,.card li,.card dd,.msg{overflow-wrap:anywhere}td.fix{min-width:180px}
 a.b{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);padding:6px 12px;border-radius:8px;font-size:13px;color:var(--fg);white-space:nowrap}a.b:hover{border-color:var(--acc);text-decoration:none}
-button.lnk{all:unset;color:var(--acc);cursor:pointer}button.lnk:hover{text-decoration:underline}
+button.lnk{all:unset;color:var(--acc);cursor:pointer}button.rowb{all:unset;cursor:pointer;color:inherit}button.lnk:hover{text-decoration:underline}
 input,select,textarea{font:inherit;font-size:13px;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;max-width:100%}
-input:focus,select:focus,textarea:focus{outline:2px solid var(--acc-bg);border-color:var(--acc)}textarea{width:100%;min-height:160px}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--acc);outline-offset:-1px;border-color:var(--acc)}textarea{width:100%;min-height:160px}
 input.bad{border-color:var(--bad)}input.search{width:240px}
 .tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.tools .sp{min-width:8px}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;padding:2px;background:var(--bg);gap:2px;flex-wrap:wrap}
@@ -119,10 +124,10 @@ dl.kv{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:0}d
 .pager{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;flex-wrap:wrap}
 .login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px}
 .lcard{width:100%;max-width:380px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:28px;box-shadow:0 8px 30px rgba(16,24,40,.08)}
-.lcard h2{margin:16px 0 2px;font-size:20px}.lcard label{display:block;font-size:13px;font-weight:600;margin-top:14px}.lcard input{width:100%;margin-top:6px;padding:9px 12px}
+.lcard h1{margin:16px 0 2px;font-size:20px}.lcard label{display:block;font-size:13px;font-weight:600;margin-top:14px}.lcard input{width:100%;margin-top:6px;padding:9px 12px}
 .lcard .b.pri{width:100%;margin-top:18px;padding:9px;justify-content:center}.lcard .brand{border:0;padding:0;height:auto}
 .scrim{display:none}
-@media(max-width:900px){aside{position:fixed;left:-260px;z-index:20;transition:left .15s}body.navopen aside{left:0}
+@media(max-width:900px){aside{position:fixed;left:-260px;z-index:20;visibility:hidden;transition:left .15s,visibility .15s}body.navopen aside{left:0;visibility:visible;transition:left .15s}td .lnk,td a,td .rowb{display:inline-block;min-width:24px;min-height:24px;line-height:24px}
   body.navopen .scrim{display:block;position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:15}
   button.b.menu{display:inline-flex}.content{padding:16px}.top{padding:0 16px}.cols{grid-template-columns:1fr}.hosts{grid-template-columns:1fr}
   .wrap table:not(.diff),.wrap table:not(.diff) tbody,.wrap table:not(.diff) tr,.wrap table:not(.diff) td{display:block;width:100%}
@@ -130,24 +135,26 @@ dl.kv{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:0}d
   .wrap table:not(.diff) td{border:0;padding:2px 6px;text-align:left!important;white-space:normal}.wrap table:not(.diff) tr.hide{display:none}
   .wrap table:not(.diff) td[data-l]::before{content:attr(data-l) " ";color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
   .wrap.tall{max-height:none;border:0}input.search{width:100%}.tools>*{flex:1 1 auto}.grid{grid-template-columns:1fr}.live #updated{display:none}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition:none!important;scroll-behavior:auto!important}}
 /*CHAT_CSS*/</style></head><body>
-<div id="login" class="login hide"><div class="lcard">
+<main id="login" class="login hide"><div class="lcard">
   <div class="brand" id="lbrand"></div>
-  <h2>Sign in</h2><p class="who">Your lab: hosts, security, backups and services in one place.</p>
+  <h1>Sign in</h1><p class="who">Your lab: hosts, security, backups and services in one place.</p>
   <form id="lf"><div id="lf_user"><label>Username<input id="usr" autocomplete="username" value="admin" maxlength="40"></label>
   <label>Password<input id="pwd" type="password" autocomplete="current-password"></label></div>
   <div id="lf_tok" class="hide"><label>Access token<input id="tok" type="password" autocomplete="off"></label>
   <label>Your name, for the audit log (optional)<input id="nm" maxlength="40"></label></div>
   <button class="b pri" type="submit">Sign in</button></form>
-  <div id="lerr"></div>
+  <div id="lerr" role="alert"></div>
   <p class="who"><button class="lnk" data-act="usetoken" id="tokswitch">Use an access token instead</button><br>The admin password is in deploy/secrets/admin_password on the stack host.</p>
-</div></div>
-<div id="app" class="shell hide">
-<aside><div class="brand" id="abrand"></div><nav id="nav"></nav>
-<div class="me"><span id="who"></span><button class="b sm" data-act="theme" id="themebtn" title="switch between dark and light">Light</button><button class="b sm" data-act="logout">Sign out</button></div></aside>
+</div></main>
+<div id="app" class="shell hide"><button class="b pri skip" data-act="skip">Skip to the page</button>
+<aside id="side" aria-label="Console"><div class="brand" id="abrand"></div><nav id="nav" aria-label="Pages"></nav>
+<div class="me"><span id="who"></span><button class="b sm" data-act="theme" id="themebtn">Light</button><button class="b sm" data-act="logout">Sign out</button></div></aside>
 <div class="scrim" data-act="nav"></div>
-<div class="main"><div class="top"><button class="b menu" data-act="nav" aria-label="Open the menu" id="menubtn"></button><h1 id="title">Status</h1><span class="sp"></span>
-<span class="live"><span class="dot"></span><span id="updated">live</span></span><!--CHAT_BUTTON--></div><div id="main" class="content"></div></div>
+<div class="main"><header class="top"><button class="b menu" data-act="nav" aria-label="Menu" aria-expanded="false" aria-controls="side" id="menubtn"></button><h1 id="title" tabindex="-1">Status</h1><span class="sp"></span>
+<span class="live"><span class="dot"></span><span id="updated">live</span></span><!--CHAT_BUTTON--></header><main id="main" class="content" tabindex="-1"></main></div>
+<div id="say" class="sr" role="status" aria-live="polite"></div>
 <!--CHAT_PANEL--></div>
 <script nonce="__NONCE__">
 "use strict";
@@ -160,16 +167,17 @@ const P={"plus":'<path d="M12 5v14M5 12h14"/>',"status":'<path d="M3 12h4l3-8 4 
   "audit":'<path d="M6 3h9l3 3v15H6z"/><path d="M9 10h6M9 14h6M9 18h4"/>',"graph":'<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>',"menu":'<path d="M4 6h16M4 12h16M4 18h16"/>',
   "logo":'<path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M12 22V12M21 7l-9 5-9-5"/>',"alert":'<path d="M12 3l10 18H2z"/><path d="M12 10v4M12 18h.01"/>',
   "bug":'<rect x="7" y="7" width="10" height="13" rx="5"/><path d="M12 7V4M4 13h3M17 13h3M5 7l3 2M19 7l-3 2M5 19l3-2M19 19l-3-2"/>',"ext":'<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+  "changes":'<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
   "back":'<path d="M15 18l-6-6 6-6"/>',"fix":'<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>',"search":'<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',"code":'<path d="M16 18l6-6-6-6M8 6l-6 6 6 6"/>',"db":'<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>'};
 const ico=n=>P[n]?`<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`:"";
 $("lbrand").innerHTML=$("abrand").innerHTML=ico("logo")+"<span>lab console</span>";$("menubtn").innerHTML=ico("menu");
 // dark by default; light only when chosen here
 const THEME=()=>{let t="dark";try{t=localStorage.getItem("lab-theme")==="light"?"light":"dark";}catch(e){}
   if(t==="light")document.documentElement.dataset.theme="light";else delete document.documentElement.dataset.theme;
-  const b=$("themebtn");if(b)b.textContent=t==="light"?"Dark":"Light";};THEME();
+  const b=$("themebtn");if(b){b.textContent=t==="light"?"Dark":"Light";b.setAttribute("aria-label",(t==="light"?"Dark":"Light")+" theme");}};THEME();
 let S={role:null,csrf:null,tab:"overview",arg:"",ov:null,cfg:null,edits:{},logs:{},af:{},q:{},sort:{},ff:{},cq:{watched:"true"},sec:"findings",st:"labxdr",open:{}};
 const NAV=[["Monitor",[["overview","Status","status"],["hosts","Hosts","hosts"],["addclient","Add client","plus"],["resources","Resources","db"],["attack","ATT&CK","security"],["actions","Needs you","actions"],["fixes","Fixes (AI)","fix"],["activity","Activity","activity"],["security","Security","security"]]],
-  ["Manage",[["backups","Backups","backups"],["coding","Coding (T3)","code"],["services","Services","services"],["settings","Settings","settings"],["audit","Audit log","audit"]]]];
+  ["Manage",[["changes","Lab changes","changes"],["backups","Backups","backups"],["coding","Coding (T3)","code"],["services","Services","services"],["settings","Settings","settings"],["audit","Audit log","audit"]]]];
 const TITLES=Object.fromEntries(NAV.flatMap(([,xs])=>xs.map(([k,l])=>[k,l])));
 const PARENT={host:"hosts",cve:"security"};
 async function api(path,opt){
@@ -185,8 +193,8 @@ let LINKS=null,GRAFANA="";
 function parseHash(){const [t,...rest]=(location.hash||"#overview").slice(1).split("/");const arg=decodeURIComponent(rest.join("/"));
   if(t==="security"&&["findings","cves","sources"].includes(arg)){S.tab="security";S.sec=arg;S.arg="";return;}
   S.tab=(TITLES[t]||PARENT[t])?t:"overview";S.arg=arg;}
-function go(h){document.body.classList.remove("navopen");if(location.hash==="#"+h){render();return;}$("main").innerHTML=skel(4);location.hash=h;}
-window.addEventListener("hashchange",e=>{if(!S.role)return;try{S.prev=new URL(e.oldURL).hash.slice(1);}catch(x){}S.cveTitle="";parseHash();$("main").innerHTML=skel(4);nav();render();});
+function go(h){navOpen(false);S.moved=true;if(location.hash==="#"+h){render();return;}$("main").innerHTML=skel(4);location.hash=h;}
+window.addEventListener("hashchange",e=>{if(!S.role)return;try{S.prev=new URL(e.oldURL).hash.slice(1);}catch(x){}S.moved=true;S.cveTitle="";parseHash();$("main").innerHTML=skel(4);nav();render();});
 async function start(){
   const r=await fetch("/api/session",{credentials:"same-origin"});
   if(r.status!==200){showLogin();return;}
@@ -198,12 +206,20 @@ async function start(){
   nav();render();chatInit();
 }
 function nav(){
-  const n=(S.lab&&S.lab.headline)?(S.lab.headline.awaiting_approval||0):0,cur=PARENT[S.tab]||S.tab;
-  let h=NAV.map(([sec,xs])=>`<div class="sect">${esc(sec)}</div>`+xs.map(([k,l,i])=>`<button class="nl ${k===cur?"on":""}" data-act="tab" data-tab="${k}">${ico(i)}<span>${esc(l)}</span>${k==="actions"&&n?`<span class="cnt" title="${n} waiting for your decision">${n}</span>`:""}${k==="fixes"&&S.fxn?`<span class="cnt" title="${S.fxn} AI fixes to review">${S.fxn}</span>`:""}</button>`).join("")).join("");
+  const hd=(S.lab&&S.lab.headline)||{},lab=hd.awaiting_lab||0,cur=PARENT[S.tab]||S.tab;
+  const cnts={actions:[(hd.awaiting_approval||0)-lab,"waiting for your decision"],changes:[lab,"waiting for your approval"],fixes:[S.fxn||0,"AI fixes to review"]};
+  const badge=k=>{const [n,t]=cnts[k]||[0];return n>0?`<span class="cnt" title="${n} ${t}">${n}<span class="sr"> ${t}</span></span>`:"";};
+  let h=NAV.map(([sec,xs])=>`<div class="sect">${esc(sec)}</div>`+xs.map(([k,l,i])=>`<button class="nl ${k===cur?"on":""}" ${k===cur?'aria-current="page"':""} data-act="tab" data-tab="${k}">${ico(i)}<span>${esc(l)}</span>${badge(k)}</button>`).join("")).join("");
   const links=Object.entries(LINKS||{});
-  if(links.length)h+=`<div class="sect">Graphs and tools</div>`+links.map(([t,u])=>`<a class="nl" href="${esc(u)}" target="_blank" rel="noopener">${ico("graph")}<span>${esc(t)}</span><span class="ext">${ico("ext")}</span></a>`).join("");
-  $("nav").innerHTML=h;
+  if(links.length)h+=`<div class="sect">Graphs and tools</div>`+links.map(([t,u])=>`<a class="nl" href="${esc(u)}" target="_blank" rel="noopener">${ico("graph")}<span>${esc(t)}</span><span class="ext">${ico("ext")}</span><span class="sr"> (opens in a new tab)</span></a>`).join("");
+  if(S.navh!==h){const f=$("nav").contains(document.activeElement)?fkey(document.activeElement):null;S.navh=h;$("nav").innerHTML=h;refocus($("nav"),f);}   // only when it changed: a keyboard user keeps their place
 }
+// Which control had the focus, so that redrawing the page (every 20 s, and after an action) gives it back.
+const fkey=e=>!e||e===document.body?null:e.id?"#"+CSS.escape(e.id):e.dataset&&e.dataset.act?e.tagName+Object.entries(e.dataset).map(([k,v])=>`[data-${k.replace(/[A-Z]/g,c=>"-"+c.toLowerCase())}="${CSS.escape(v)}"]`).join(""):null;
+function refocus(box,key){if(!key)return true;let e=null;try{e=box.querySelector(key);}catch(x){}if(e&&!e.disabled)e.focus({preventScroll:true});return !!e;}
+function navOpen(on){document.body.classList.toggle("navopen",on);$("menubtn").setAttribute("aria-expanded",String(on));
+  if(on){const e=document.querySelector("#nav .on")||document.querySelector("#nav .nl");if(e)e.focus();}}
+document.addEventListener("keydown",ev=>{if(ev.key==="Escape"&&document.body.classList.contains("navopen")){navOpen(false);$("menubtn").focus();}});
 $("lf").addEventListener("submit",async ev=>{ev.preventDefault();$("lerr").innerHTML="";
   const tokenMode=!$("lf_tok").classList.contains("hide");
   const body=tokenMode?{token:$("tok").value,name:$("nm").value}:{username:$("usr").value,password:$("pwd").value};
@@ -245,15 +261,25 @@ const search=(tid,ph)=>`<input class="search" type="search" data-q="${tid}" plac
 function applyTables(){
   document.querySelectorAll("input[data-q]").forEach(i=>{if(S.q[i.dataset.q]!=null&&i!==document.activeElement)i.value=S.q[i.dataset.q];filterT(i.dataset.q);});
   Object.keys(S.sort).forEach(sortT);
+  document.querySelectorAll("#main tr.click[data-act]").forEach(rowButton);
+  document.querySelectorAll("#main .wrap,#main pre.logs").forEach(w=>{if(w.scrollWidth>w.clientWidth+1||w.scrollHeight>w.clientHeight+1){w.tabIndex=0;w.setAttribute("role","region");
+    const c=w.closest(".card"),t=c&&c.querySelector("h2,h3");w.setAttribute("aria-label",(t?t.textContent.trim().slice(0,60):"Table")+", scrollable");}});
 }
+// A clickable row stays a row (its cells keep their column names); its first cell becomes the button that opens it.
+function rowButton(r){const c=r.cells&&r.cells[0];r.removeAttribute("tabindex");if(!c||c.querySelector("button,a"))return;
+  const b=document.createElement("button");b.className="rowb";b.type="button";for(const k in r.dataset)if(k!=="r")b.dataset[k]=r.dataset[k];
+  while(c.firstChild&&c.firstChild.nodeName!=="DIV")b.appendChild(c.firstChild);c.prepend(b);
+  const more=[...r.cells].slice(1,3).map(x=>x.textContent.trim().replace(/\s+/g," ")).filter(Boolean).join(", ").slice(0,160);   // heard, not seen
+  if(more){const x=document.createElement("span");x.className="sr";x.textContent=": "+more;b.appendChild(x);}
+  if(r.dataset.act==="expand")b.setAttribute("aria-expanded",String(!!S.open[r.dataset.id]));}
 function filterT(tid){const t=$(tid);if(!t)return;const q=(S.q[tid]||"").trim().toLowerCase();let n=0;
   if(t.tagName!=="TABLE"){t.querySelectorAll(".field[data-r]").forEach(f=>{const show=!q||f.textContent.toLowerCase().includes(q);f.classList.toggle("hide",!show);if(show)n++;});
     t.querySelectorAll("section[data-r]").forEach(sc=>sc.classList.toggle("hide",!sc.querySelector(".field:not(.hide)")));}
   else t.querySelectorAll("tbody>tr[data-r]").forEach(r=>{const show=!q||r.textContent.toLowerCase().includes(q);r.classList.toggle("hide",!show);if(show)n++;
-    const d=r.nextElementSibling;if(d&&d.dataset.sub!==undefined)d.classList.toggle("hide",!show);});
+    const d=r.nextElementSibling;if(d&&d.dataset.sub!==undefined)d.classList.toggle("hide",!show||!d.textContent.trim());});
   const e=document.querySelector(`[data-none="${tid}"]`);if(e)e.classList.toggle("hide",!(q&&!n));}
 function sortT(tid){const t=$(tid),s=S.sort[tid];if(!t||!s)return;const tb=t.querySelector("tbody");if(!tb)return;
-  t.querySelectorAll("th").forEach(h=>h.classList.remove("asc","desc"));const h=t.querySelector(`th[data-th="${tid}:${s.col}"]`);if(h)h.classList.add(s.dir>0?"asc":"desc");
+  t.querySelectorAll("th").forEach(h=>{h.classList.remove("asc","desc");h.removeAttribute("aria-sort");});const h=t.querySelector(`th[data-th="${tid}:${s.col}"]`);if(h){h.classList.add(s.dir>0?"asc":"desc");h.setAttribute("aria-sort",s.dir>0?"ascending":"descending");}
   const rows=[...tb.querySelectorAll(":scope>tr[data-r]")].map(r=>{const n=r.nextElementSibling;return [r,n&&n.dataset.sub!==undefined?n:null];});
   const key=r=>{const c=r.children[s.col];if(!c)return"";const v=c.dataset.v!==undefined?c.dataset.v:c.textContent.trim();if(s.num){const x=parseFloat(v);return isNaN(x)?-Infinity:x;}return v.toLowerCase();};
   rows.sort((a,b)=>{const x=key(a[0]),y=key(b[0]);return (x<y?-1:x>y?1:0)*s.dir;});rows.forEach(([r,n])=>{tb.appendChild(r);if(n)tb.appendChild(n);});}
@@ -265,17 +291,17 @@ let RENDERING=0;
 async function render(){
   const my=++RENDERING;
   const cur=PARENT[S.tab]||S.tab;
-  document.querySelectorAll("#nav .nl[data-tab]").forEach(b=>b.classList.toggle("on",b.dataset.tab===cur));
+  document.querySelectorAll("#nav .nl[data-tab]").forEach(b=>{const on=b.dataset.tab===cur;b.classList.toggle("on",on);if(on)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");});
   const m=$("main");if(!m.innerHTML)m.innerHTML=skel(6);
   setTitle();
   try{
     let html="";
-    if(["overview","hosts","actions","host"].includes(S.tab)){
+    if(["overview","hosts","actions","changes","host"].includes(S.tab)){
       const [lab,now,ov,rv]=await Promise.all([api("/api/lab"),api("/api/now"),S.tab==="overview"?api("/api/overview"):Promise.resolve({data:S.ov}),
-        S.tab==="actions"?api("/api/xdr/review"):Promise.resolve({data:S.rv})]);
+        ["actions","changes"].includes(S.tab)?api("/api/xdr/review"):Promise.resolve({data:S.rv})]);
       S.lab=lab.data;S.now=now.data;if(ov.data)S.ov=ov.data;S.rv=rv.data;
       if(S.tab==="host"){const [f,a]=await Promise.all([api("/api/xdr/findings?host="+encodeURIComponent(S.arg)),api("/api/activity?n=60&host="+encodeURIComponent(S.arg))]);S.hfind=f.data;S.hact=a.data;}
-      html=S.tab==="overview"?overview():S.tab==="hosts"?hostsPage():S.tab==="host"?hostPage(S.arg):actionsPage();
+      html=S.tab==="overview"?overview():S.tab==="hosts"?hostsPage():S.tab==="host"?hostPage(S.arg):S.tab==="changes"?changesPage():actionsPage();
     }
     else if(S.tab==="security"){
       const calls=[api("/api/lab"),api("/api/xdr/findings"),api("/api/cve")];
@@ -291,13 +317,17 @@ async function render(){
     else if(S.tab==="activity"){const q=new URLSearchParams(Object.entries(S.af||{}).filter(([k,v])=>v));q.set("n","500");
       const [a,lab]=await Promise.all([api("/api/activity?"+q),api("/api/lab")]);S.lab=lab.data;html=activityPage(a.data);}
     else if(S.tab==="settings"){const [r,rv]=await Promise.all([api("/api/config"),api("/api/xdr/review")]);S.cfg=r.data;S.rv=rv.data;html=settings();}
-    else if(S.tab==="backups"){const r=await api("/api/backups");S.bk=r.data;S.bkEdit=null;S.bkSet={};html=backups();}
+    else if(S.tab==="backups"){const [r,lab]=await Promise.all([api("/api/backups"),api("/api/lab")]);S.bk=r.data;S.lab=lab.data;S.bkEdit=null;S.bkSet={};html=backups();}
     else if(S.tab==="audit"){const r=await api("/api/audit?n=500");html=audit(r.data);}
     if(my!==RENDERING)return;                       // a newer render (another page) started meanwhile
-    const y=window.scrollY;m.innerHTML=html;applyTables();setTitle();nav();window.scrollTo(0,y);
-    if(S.focus){const e=$(S.focus);S.focus=null;if(e){e.scrollIntoView({block:"center"});e.classList.add("flash");}}
+    const y=window.scrollY,had=m.contains(document.activeElement)&&document.activeElement!==m,key=had?fkey(document.activeElement):null;
+    m.innerHTML=html;applyTables();setTitle();nav();window.scrollTo(0,y);
+    if(S.moved)$("title").focus({preventScroll:true});                              // a new page: a screen reader starts at its heading
+    else if(had&&!(key&&refocus(m,key)))$("title").focus({preventScroll:true});     // what had the focus is gone (decided): never drop to the top
+    S.moved=false;
+    if(S.focus){const e=$(S.focus);S.focus=null;if(e){e.scrollIntoView({block:"center"});e.classList.add("flash");e.setAttribute("tabindex","-1");e.focus({preventScroll:true});}}
     $("updated").textContent="updated "+new Date().toLocaleTimeString();
-  }catch(e){if(e.message!=="signed out"&&my===RENDERING)m.innerHTML=`<div class="msg err">${esc(e.message)}</div>`;}
+  }catch(e){if(e.message!=="signed out"&&my===RENDERING)m.innerHTML=`<div class="msg err" role="alert">${esc(e.message)}</div>`;}
 }
 function setTitle(){
   const t=S.tab==="host"?`<span class="crumb">Hosts /</span> ${esc(S.arg)}`:S.tab==="cve"?`<span class="crumb">Security /</span> ${esc(S.cveTitle||S.arg)}`:esc(TITLES[S.tab]||"");
@@ -311,6 +341,8 @@ function agentPill(hs,now){
   return pill("online","ok");
 }
 function findingPills(f){f=f||{};const p=["HIGH","MED","LOW"].filter(s=>f[s]).map(s=>pill(s+" "+f[s],sevCls(s))).join(" ");return p||pill("clean","ok");}
+const laneOf=a=>a.lane==="lab"?"lab":"security",LANE_PAGE={lab:"changes",security:"actions"};   // Lab changes / Needs you
+const openIn=lane=>(X().open_actions||[]).filter(a=>laneOf(a)===lane);
 function backupPills(b){if(!b)return"";return Object.entries(b.modes||{}).filter(([m,x])=>x.on||x.scheduled).map(([m,x])=>{const l={claude:"Claude",full:"full",desktop:"desktop",sync:"sync"}[m]||m;
   if(!x.scheduled)return pill(l+": waiting for approval","warn");if(x.last_ok===false)return pill(l+" failed","bad");if(x.last_ok)return pill(l+" "+age(x.age),"ok");return pill(l+": scheduled","mut");}).join(" ");}
 function hostCard(h){
@@ -318,8 +350,8 @@ function hostCard(h){
   const t=[n.temp!=null?pill("max "+deg(n.temp),lvl(n.temp,70,85)):"",n.gpu_temp!=null?pill("GPU "+deg(n.gpu_temp)+(n.gpu_util!=null?" · "+pct(n.gpu_util):""),lvl(n.gpu_temp,78,90)):"",
     n.uptime!=null?pill("up "+age(Math.round(n.uptime)),"mut"):""].join(" ");
   const down=hs.has_agent&&(hs.silent||n.up===false);
-  return `<div class="host click ${down?"down":""}" data-act="host" data-h="${esc(h)}" tabindex="0" role="link" aria-label="${esc(h)}: findings, activity and graphs">
-  <div class="hh"><b>${esc(h)}</b>${agentPill(hs,n)}<span class="sp"></span><span class="who">${glink(h)}</span></div>
+  return `<div class="host click ${down?"down":""}" data-act="host" data-h="${esc(h)}">
+  <div class="hh"><button class="rowb" data-act="host" data-h="${esc(h)}"><b>${esc(h)}</b><span class="sr">: findings, activity and graphs</span></button>${agentPill(hs,n)}<span class="sp"></span><span class="who">${glink(h)}</span></div>
   <div class="m"><span>CPU</span>${bar(n.cpu,.7,.9)}<span class="v">${pct(n.cpu)}</span></div>
   <div class="m"><span>Memory</span>${bar(n.mem,.8,.95)}<span class="v">${pct(n.mem)}</span></div>
   <div class="m"><span>Disk</span>${bar(n.disk,.8,.9)}<span class="v">${pct(n.disk)}</span></div>
@@ -332,10 +364,11 @@ function overview(){
   let hot=null,hotH="";hosts.forEach(h=>{const x=now[h]||{},t=Math.max(x.temp||0,x.gpu_temp||0);if(t>0&&(hot==null||t>hot)){hot=t;hotH=h;}});
   const fire=(p.alerts||[]).filter(a=>a.state==="firing");
   const bkFail=Object.values(X().hosts||{}).reduce((n,hs)=>n+Object.values((hs.backup||{}).modes||{}).filter(x=>x.last_ok===false).length,0);
-  const high=(hd.findings||{}).HIGH||0,wait=hd.awaiting_approval||0;
+  const high=(hd.findings||{}).HIGH||0,labw=hd.awaiting_lab||0,wait=(hd.awaiting_approval||0)-labw;
   let h=`<div class="kpis">${kpi("Hosts online",online+" / "+hosts.length,online===hosts.length?"ok":"warn","all hosts",'data-act="tab" data-tab="hosts"')}
   ${kpi("Hottest",hot==null?"–":deg(hot),hot==null?"":lvl(hot,75,88),hot==null?"no sensors":hotH+": CPU or GPU",hot==null?"":`data-act="host" data-h="${esc(hotH)}"`)}
-  ${kpi("Waiting for you",wait,wait?"warn":"ok","decide in Needs you",'data-act="tab" data-tab="actions"')}
+  ${kpi("Needs you",wait,wait?"warn":"ok","security fixes to decide",'data-act="tab" data-tab="actions"')}
+  ${kpi("Lab changes",labw,labw?"warn":"ok","your changes to approve",'data-act="tab" data-tab="changes"')}
   ${kpi("HIGH findings",high,high?"bad":"ok","see them in Security",'data-act="findings" data-sev="HIGH"')}
   ${kpi("Alerts firing",fire.length,fire.length?"bad":"ok","jump to the list",'data-act="scroll" data-to="alerts"')}
   ${kpi("Services healthy",(sm.ok==null?"–":sm.ok+" / "+on(sm)),sm.ok===on(sm)?"ok":"warn","open Services",'data-act="tab" data-tab="services"')}
@@ -343,7 +376,8 @@ function overview(){
   if(lab.available===false||(lab.xdr&&lab.xdr.available===false))h+=`<div class="msg err">Lab data: ${esc(lab.error||(lab.xdr||{}).error||"unavailable")}</div>`;
   if(S.now&&!S.now.ok)h+=`<div class="msg err">Current values (Prometheus): ${esc(S.now.error)}</div>`;
   h+=`<div class="card"><h2>${ico("hosts")} Hosts <span class="who">click a host for its findings, activity and graphs</span></h2>${hosts.length?`<div class="hosts">${hosts.map(hostCard).join("")}</div>`:`<div class="empty">No hosts yet. <button class="lnk" data-act="tab" data-tab="addclient">Add your first client</button></div>`}</div>`;
-  const all=X().open_actions||[],acts=all.slice(0,6);
+  const all=openIn("security"),acts=all.slice(0,6),mine=openIn("lab");
+  if(mine.length)h+=`<div class="card"><h2>${ico("changes")} Lab changes <span class="who">${mine.length} you made in the console; each runs once you approve it</span></h2>${actTable(mine.slice(0,6),false,"ov_lab")}${mine.length>6?`<p><button class="lnk" data-act="tab" data-tab="changes">all ${mine.length} →</button></p>`:""}</div>`;
   h+=`<div class="cols"><div class="card"><h2>${ico("actions")} Needs you <span class="who">${all.length} open</span></h2>${acts.length?actTable(acts,false,"ov_act")+(all.length>6?`<p><button class="lnk" data-act="tab" data-tab="actions">all ${all.length} →</button></p>`:""):`<div class="empty">Nothing waits for you.</div>`}</div>
   <div class="card" id="alerts"><h2>${ico("alert")} Alerts firing <span class="who">from Prometheus</span></h2>${!p.available?`<div class="msg err">Prometheus: ${esc(p.error||"unavailable")}</div>`:fire.length?`<div class="wrap"><table><thead><tr><th>Alert</th><th>Where</th><th>Since</th></tr></thead><tbody>${fire.map(a=>`<tr${a.host&&hosts.includes(a.host)?` class="click" data-act="host" data-h="${esc(a.host)}" tabindex="0"`:""}><td>${pill(a.name,a.severity==="critical"?"bad":"warn")}<div class="who">${esc(a.summary)}</div></td><td>${esc(a.host||"–")}</td><td title="${esc(a.since)}">${esc(ago(a.since))}</td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">Nothing firing.</div>`}</div></div>`;
   const svc=(o.services||[]);
@@ -496,43 +530,65 @@ const WHAT=a=>{if(a.verify==="still_present")return pill("ran, but still there: 
   case "expired":return "unanswered: asked again";case "manual":return `<span class="who">no safe automatic fix: do it by hand</span>`;
   case "approved":case "dispatched":return "approved: waiting for the agent";default:return esc(a.state);}};
 function actTable(acts,full,tid){return `<div class="wrap"><table id="${tid||""}"><thead><tr><th>Host</th><th>Finding</th>${full?"<th>Change</th>":""}<th>Next step</th></tr></thead><tbody>
-  ${acts.map(a=>`<tr class="click" data-act="act" data-id="${esc(a.id)}" tabindex="0"><td class="nw"><b>${esc(a.host)}</b></td><td>${sevPill(a.severity)} ${esc(a.finding)}</td>${full?`<td class="mono nw">${esc(a.verb)} · tier ${esc(a.tier)}</td>`:""}<td>${WHAT(a)}</td></tr>`).join("")}</tbody></table></div>`;}
+  ${acts.map(a=>`<tr class="click" data-act="act" data-id="${esc(a.id)}" data-lane="${laneOf(a)}" tabindex="0"><td class="nw"><b>${esc(a.host)}</b></td><td>${sevPill(a.severity)} ${esc(a.finding)}</td>${full?`<td class="mono nw">${esc(a.verb)} · tier ${esc(a.tier)}</td>`:""}<td>${WHAT(a)}</td></tr>`).join("")}</tbody></table></div>`;}
 const OPEN=["awaiting","new","expired","manual"];
 function decisionCard(a,canDecide){
   const args=Object.entries(a.args||{}).filter(([k])=>k!=="home").map(([k,v])=>`<dt>${esc(k)}</dt><dd class="mono">${esc(typeof v==="object"?JSON.stringify(v):v)}</dd>`).join("");
   const tri=a.triage?`<div class="msg"><b>AI note${a.triage.by?" from "+esc(a.triage.by):""} (advisory, cannot change the action):</b> priority ${esc(a.triage.priority)}/5, risk ${esc(a.triage.risk)}, suggests ${esc(a.triage.recommend)}. ${esc(a.triage.note||"")}</div>`:"";
-  const open=OPEN.includes(a.state),dis=(admin()&&canDecide)?"":"disabled";
+  const open=OPEN.includes(a.state),dis=(admin()&&canDecide)?"":"disabled",lab=laneOf(a)==="lab",what=lab?labWhat(a):a.verb+(a.kind==="rollback"?" (rollback)":"");
+  const lbl=`aria-label="Your password, for ${esc(a.host)}: ${esc(what)}"`,by=`aria-describedby="ah_${esc(a.id)}"`;
   let ctl="";
-  if(open&&a.executable)ctl=`<div class="row"><input type="password" id="pw_${esc(a.id)}" placeholder="your password" autocomplete="current-password" aria-label="your password" ${dis}>
-    <button class="b pri" data-act="decide" data-d="approve" data-id="${esc(a.id)}" ${dis}>Approve and run</button>
-    <button class="b dan" data-act="decide" data-d="reject" data-id="${esc(a.id)}" ${dis}>Reject</button></div>`;
+  if(open&&a.executable)ctl=`<div class="row"><input type="password" id="pw_${esc(a.id)}" placeholder="your password" autocomplete="current-password" ${lbl} ${dis}>
+    <button class="b pri" ${by} data-act="decide" data-d="approve" data-id="${esc(a.id)}" ${dis}>Approve and run</button>
+    <button class="b dan" ${by} data-act="decide" data-d="reject" data-id="${esc(a.id)}" ${dis}>Reject</button></div>`;
   else if(open)ctl=`<p class="who">No agent can do this safely (${esc(a.why_not||"manual")}): fix it by hand, then it closes on the next audit. Or dismiss it:</p><div class="row">
-    <input type="password" id="pw_${esc(a.id)}" placeholder="your password" aria-label="your password" ${dis}><button class="b" data-act="decide" data-d="reject" data-id="${esc(a.id)}" ${dis}>Dismiss</button></div>`;
-  else if(a.rollbackable)ctl=`<div class="row"><input type="password" id="pw_${esc(a.id)}" placeholder="your password" aria-label="your password" ${dis}>
-    <button class="b" data-act="decide" data-d="rollback" data-id="${esc(a.id)}" ${dis}>Roll back</button><span class="who">(asks for approval like any change)</span></div>`;
+    <input type="password" id="pw_${esc(a.id)}" placeholder="your password" autocomplete="current-password" ${lbl} ${dis}><button class="b" ${by} data-act="decide" data-d="reject" data-id="${esc(a.id)}" ${dis}>Dismiss</button></div>`;
+  else if(a.rollbackable)ctl=`<div class="row"><input type="password" id="pw_${esc(a.id)}" placeholder="your password" autocomplete="current-password" ${lbl} ${dis}>
+    <button class="b" ${by} data-act="decide" data-d="rollback" data-id="${esc(a.id)}" ${dis}>${lab?"Undo":"Roll back"}</button><span class="who">(asks for approval like any change)</span></div>`;
   const res=a.result?`<div class="who desc">result: ${esc(a.result.status||"")} ${esc(a.result.detail||"")}</div>`:"";
   const ap=a.approval?`<div class="who">${a.state==="rejected"?"rejected":"approved"} by ${esc(a.approval.platform)}:${esc(a.approval.by)} ${esc(ago(a.approval.at))}</div>`:"";
   const m=(a.finding||"").match(CVE_IN);
-  return `<div class="card" id="act_${esc(a.id)}"><h2>${sevPill(a.severity)} <button class="lnk" data-act="host" data-h="${esc(a.host)}">${esc(a.host)}</button> <span class="mono">${esc(a.verb)}${a.kind==="rollback"?" (rollback)":""}</span>
-    <span class="sp"></span>${pill(a.state,a.state==="executed"?"ok":a.state==="failed"||a.verify==="still_present"?"bad":open?"warn":"mut")} <span class="who">tier ${esc(a.tier)}</span></h2>
-  <p><b>Finding:</b> ${esc(a.finding)}${m?` <button class="lnk" data-act="cve" data-cve="${esc(m[1].toUpperCase())}">${esc(m[1])} details →</button>`:""}${a.fix?`<br><span class="who">Fix: ${cveLinks(a.fix,a.finding)}</span>`:""}</p>
-  ${args?`<dl class="kv">${args}</dl>`:""}${a.rationale?`<p class="who"><b>Why:</b> ${esc(a.rationale)}</p>`:""}${a.rollback?`<p class="who"><b>Undo:</b> ${esc(a.rollback)}</p>`:""}
-  ${tri}${ap}${res}${a.verify==="still_present"?`<div class="msg err">It ran, but the next audit still shows the finding: look at it by hand.</div>`:""}${ctl}<div id="dm_${esc(a.id)}"></div></div>`;}
+  if(lab&&["rejected","failed","refused","rolled_back"].includes(a.state))ctl+=`<p class="who">To be asked again: take the change back on <button class="lnk" data-act="tab" data-tab="backups">Backups</button> and save, then set and save it again.</p>`;
+  return `<section class="card" id="act_${esc(a.id)}" aria-labelledby="ah_${esc(a.id)}"><h3 class="ch" id="ah_${esc(a.id)}">${lab?"":sevPill(a.severity)} <button class="lnk" data-act="host" data-h="${esc(a.host)}">${esc(a.host)}</button> <span class="${lab?"":"mono"}">${esc(what)}</span>
+    <span class="sp"></span>${pill(STATE_L[a.state]||a.state,a.state==="executed"?"ok":a.state==="failed"||a.verify==="still_present"?"bad":open?"warn":"mut")} <span class="who">tier ${esc(a.tier)}</span></h3>
+  <p>${lab?"":"<b>Finding:</b> "} ${esc(a.finding)}${m?` <button class="lnk" data-act="cve" data-cve="${esc(m[1].toUpperCase())}">${esc(m[1])} details →</button>`:""}${a.fix?`<br><span class="who">Fix: ${cveLinks(a.fix,a.finding)}</span>`:""}</p>
+  ${args?(lab?`<details><summary>Exactly what the agent is told</summary><dl class="kv">${args}</dl></details>`:`<dl class="kv">${args}</dl>`):""}${a.rationale&&!lab?`<p class="who"><b>Why:</b> ${esc(a.rationale)}</p>`:""}${a.rollback?`<p class="who"><b>Undo:</b> ${esc(a.rollback)}</p>`:""}
+  ${tri}${ap}${res}${a.verify==="still_present"?`<div class="msg err">It ran, but the next audit still shows the finding: look at it by hand.</div>`:""}${ctl}<div id="dm_${esc(a.id)}"></div></section>`;}
+const STATE_L={awaiting:"waiting for you",new:"waiting for you",expired:"waiting for you",manual:"by hand",approved:"approved",dispatched:"sent to the host",executed:"done",obsolete:"no longer needed",rolled_back:"undone"};
+// a lab change in plain words, from its fixed arguments
+const BK_L={claude:"Claude Code backup",full:"full home backup",desktop:"desktop look",sync:"home sync"};
+function labWhat(a){
+  const x=a.args||{},l=BK_L[x.mode]||x.mode||a.verb,when_={hourly:"every hour",daily:"every night",weekly:"every week"}[x.schedule]||x.schedule||"";
+  const t=!x.enabled?`stop the ${l}`:x.role==="publish"?`share its desktop look with the other hosts, ${when_}`:x.role==="sync"?`copy the source host's desktop look, ${when_}`:`run the ${l} ${when_}`;
+  return a.kind==="rollback"?"undo: "+t:t;}
+const howDecided=rv=>`${Number(rv.password_from_tier||0)>0?`your password is asked for changes of tier ${esc(rv.password_from_tier)} or more`:"your password is asked for every decision"}`;
+const consoleOff=rv=>rv.console_decisions?"":"<br><b>Console decisions are switched off in labxdr's config (approval.console)</b>: decide in chat or with lab-xdr approve.";
+const lane=l=>((S.rv||{}).actions||[]).filter(a=>laneOf(a)===l),isOpen=a=>OPEN.includes(a.state)||a.verify==="still_present";
+function decidedTable(done,rv,tid,lab){return done.length?`<div class="card"><h2>${ico("audit")} Decided in the last 7 days <span class="who">${done.length} · open one for its detail${lab?" or to undo it":""}</span></h2><div class="tools">${search(tid,"Search decisions…")}</div>
+  <div class="wrap tall"><table id="${tid}"><thead><tr>${th(tid,"Host",0)}${lab?"":th(tid,"Severity",1)}<th>${lab?"Change":"Finding"}</th>${th(tid,"State",lab?2:3)}<th>Decided</th></tr></thead><tbody>
+  ${done.map(a=>`<tr data-r class="click" data-act="expand" data-id="${esc(a.id)}" tabindex="0"><td class="nw"><b>${esc(a.host)}</b></td>${lab?"":`<td>${sevPill(a.severity)}</td>`}<td>${lab?esc(labWhat(a)):`${esc(a.finding)} <span class="who mono">${esc(a.verb)}</span>`}</td><td>${pill(STATE_L[a.state]||a.state,a.state==="executed"?"ok":a.state==="failed"?"bad":"mut")}</td><td class="who nw">${a.approval?esc(ago(a.approval.at)):"–"}</td></tr>
+  <tr data-sub class="${S.open[a.id]?"":"hide"}"><td colspan="5">${S.open[a.id]?decisionCard(a,rv.console_decisions):""}</td></tr>`).join("")}</tbody></table><div class="empty hide" data-none="${tid}">No decision matches.</div></div></div>`:"";}
+// ---- Lab changes: what a person switched in the console and labxdr turned into a request. Security fixes are on Needs you.
+function changesPage(){
+  const rv=S.rv||{};if(rv.available===false)return `<div class="msg err">XDR detail: ${esc(rv.error)}</div>`;
+  const acts=lane("lab"),run=acts.filter(a=>["approved","dispatched"].includes(a.state)),open=acts.filter(isOpen),done=acts.filter(a=>!open.includes(a)&&!run.includes(a)),bad=acts.filter(a=>["failed","refused"].includes(a.state)).length;
+  return `<div class="kpis">${kpi("Waiting for you",open.length,open.length?"warn":"ok")}${kpi("Being applied",run.length,"")}${kpi("Failed this week",bad,bad?"bad":"ok")}</div>
+  <div class="msg">Changes you made in this console that a host still has to carry out: today that is <button class="lnk" data-act="tab" data-tab="backups">Backups</button>. Nothing happens on a host until you approve it here; ${howDecided(rv)}. Security fixes are on <button class="lnk" data-act="tab" data-tab="actions">Needs you</button>.${consoleOff(rv)}</div>
+  ${open.length?`<h2 class="grp">Approve or reject (${open.length})</h2>${open.map(a=>decisionCard(a,rv.console_decisions)).join("")}`:`<div class="card empty">Nothing waits for your approval. Change something on <button class="lnk" data-act="tab" data-tab="backups">Backups</button> and it appears here.</div>`}
+  ${run.length?`<h2 class="grp">Approved, being applied (${run.length})</h2>${run.map(a=>decisionCard(a,rv.console_decisions)).join("")}`:""}
+  ${decidedTable(done,rv,"t_ldone",true)}`;}
 function actionsPage(){
-  const rv=S.rv||{},acts=rv.actions||[],open=acts.filter(a=>OPEN.includes(a.state)||a.verify==="still_present"),done=acts.filter(a=>!open.includes(a));
+  const rv=S.rv||{},acts=lane("security"),open=acts.filter(isOpen),other=lane("lab").filter(isOpen).length,done=acts.filter(a=>!open.includes(a));
   if(rv.available===false)return `<div class="msg err">XDR detail: ${esc(rv.error)}</div>`;
   const rank={HIGH:0,MED:1,LOW:2},bySev=(x,y)=>(rank[x.severity]??3)-(rank[y.severity]??3);
   const ready=open.filter(a=>a.executable).sort(bySev),hand=open.filter(a=>!a.executable).sort(bySev),ex=ready.length;
   return `<div class="kpis">${kpi("Open",open.length,open.length?"warn":"ok")}${kpi("Can run automatically",ex,"")}${kpi("Fix by hand",open.length-ex,"")}${kpi("HIGH",open.filter(a=>a.severity==="HIGH").length,open.some(a=>a.severity==="HIGH")?"bad":"ok")}</div>
-  <div class="msg">Review each change, then approve or reject it here: ${Number(rv.password_from_tier||0)>0?`your password is asked for changes of tier ${esc(rv.password_from_tier)} or more`:"your password is asked for every decision"}. The AI fixer's suggestions for what cannot be fixed automatically are in <button class="lnk" data-act="tab" data-tab="fixes">Fixes (AI)</button>. The host's agent runs only the exact change you approved, and only a fixed playbook. Urgent (HIGH) requests can also be approved with ✅ in Discord.
-  ${rv.console_decisions?"":"<br><b>Console decisions are switched off in labxdr's config (approval.console)</b>: decide in chat or with lab-xdr approve."}</div>
+  <div class="msg">Security fixes: what the audits, CVEs and detections found. Review each change, then approve or reject it here: ${howDecided(rv)}.${other?` <b>${other} change${other>1?"s":""} of your own</b> wait${other>1?"":"s"} on <button class="lnk" data-act="tab" data-tab="changes">Lab changes</button>.`:""} The AI fixer's suggestions for what cannot be fixed automatically are in <button class="lnk" data-act="tab" data-tab="fixes">Fixes (AI)</button>. The host's agent runs only the exact change you approved, and only a fixed playbook. Urgent (HIGH) requests can also be approved with ✅ in Discord.
+  ${consoleOff(rv)}</div>
   ${open.length?"":`<div class="card empty">Nothing waits for you.</div>`}
-  ${ready.length?`<h3>Ready to run: approve or reject (${ready.length})</h3>${ready.map(a=>decisionCard(a,rv.console_decisions)).join("")}`:""}
-  ${hand.length?`<h3>Fix by hand: no safe playbook (${hand.length})</h3>${hand.map(a=>decisionCard(a,rv.console_decisions)).join("")}`:""}
-  ${done.length?`<div class="card"><h2>${ico("audit")} Decided in the last 7 days <span class="who">${done.length} · click one for its detail</span></h2><div class="tools">${search("t_done","Search decisions…")}</div>
-  <div class="wrap tall"><table id="t_done"><thead><tr>${th("t_done","Host",0)}${th("t_done","Severity",1)}<th>Finding</th>${th("t_done","State",3)}<th>Decided</th></tr></thead><tbody>
-  ${done.map(a=>`<tr data-r class="click" data-act="expand" data-id="${esc(a.id)}" tabindex="0"><td class="nw"><b>${esc(a.host)}</b></td><td>${sevPill(a.severity)}</td><td>${esc(a.finding)} <span class="who mono">${esc(a.verb)}</span></td><td>${pill(a.state,a.state==="executed"?"ok":a.state==="failed"?"bad":"mut")}</td><td class="who nw">${a.approval?esc(ago(a.approval.at)):"–"}</td></tr>
-  <tr data-sub class="${S.open[a.id]?"":"hide"}"><td colspan="5">${S.open[a.id]?decisionCard(a,rv.console_decisions):""}</td></tr>`).join("")}</tbody></table><div class="empty hide" data-none="t_done">No decision matches.</div></div></div>`:""}`;}
+  ${ready.length?`<h2 class="grp">Ready to run: approve or reject (${ready.length})</h2>${ready.map(a=>decisionCard(a,rv.console_decisions)).join("")}`:""}
+  ${hand.length?`<h2 class="grp">Fix by hand: no safe playbook (${hand.length})</h2>${hand.map(a=>decisionCard(a,rv.console_decisions)).join("")}`:""}
+  ${decidedTable(done,rv,"t_done")}`;}
 // ---- Coding: T3 Code (svc/t3code), coding agents on OmniRoute. Read-only here: pairing a device prints a login link, so
 // it happens on the host, never in the console; turning T3 Code on or off is on Services.
 const T3_STATE={ready:["ready","ok"],error:["error","bad"],disabled:["off","mut"],warning:["warning","warn"]};
@@ -646,17 +702,17 @@ function activityPage(a){
 // ---------- security: findings, CVEs (cve-intel), sources
 function securityPage(){
   const lab=S.lab||{},f=(lab.headline||{}).findings||{},cs=S.cs||{},wt=cs.watched_tiers||{};
-  const seg=[["findings","Findings"],["cves","CVEs"],["sources","CVE sources"]].map(([k,l])=>`<button class="${S.sec===k?"on":""}" data-act="sec" data-sec="${k}">${esc(l)}${k==="sources"&&(cs.health||{}).misconfigured?` <span class="pill warn">${esc(cs.health.misconfigured)}</span>`:""}</button>`).join("");
+  const seg=[["findings","Findings"],["cves","CVEs"],["sources","CVE sources"]].map(([k,l])=>`<button aria-pressed="${S.sec===k}" class="${S.sec===k?"on":""}" data-act="sec" data-sec="${k}">${esc(l)}${k==="sources"&&(cs.health||{}).misconfigured?` <span class="pill warn">${esc(cs.health.misconfigured)}</span>`:""}</button>`).join("");
   let h=`<div class="kpis">${["HIGH","MED","LOW"].map(s=>kpi(s+" findings",f[s]||0,f[s]?(s==="HIGH"?"bad":s==="MED"?"warn":""):"ok","show them",`data-act="findings" data-sev="${s}"`)).join("")}
   ${["P0","P1","P2"].map(t=>kpi("Watched CVEs "+t,cs.available?(wt[t]??"–"):"–",t==="P0"&&wt[t]?"bad":t==="P1"&&wt[t]?"warn":"",{P0:"act now",P1:"this week",P2:"plan"}[t],cs.available?`data-act="cvetier" data-tier="${t}"`:"")).join("")}</div>
-  <div class="tools"><div class="seg" role="tablist">${seg}</div></div>`;
+  <div class="tools"><div class="seg" role="group" aria-label="Security view">${seg}</div></div>`;
   if(S.sec==="cves")return h+cveList();
   if(S.sec==="sources")return h+cveSources();
   const fd=S.fd&&S.fd.available!==false?S.fd:null,all=[];
   if(fd)Object.entries(fd).sort().forEach(([host,fs])=>(Array.isArray(fs)?fs:[]).forEach(x=>all.push(Object.assign({host},x))));
   const sev=S.ff.sev||"",shown=sev?all.filter(x=>x.severity===sev):all;
   return h+`<div class="card"><h2>${ico("security")} Findings on every host <span class="who">${shown.length}${sev?" "+esc(sev):""} · rows naming a CVE open its detail</span></h2>
-  ${fd?`<div class="tools"><div class="seg">${["","HIGH","MED","LOW"].map(s=>`<button class="${sev===s?"on":""}" data-act="findings" data-sev="${s}" data-stay="1">${s||"All"}</button>`).join("")}</div><span class="sp"></span>${search("t_find","Search findings…")}</div>${findTable("t_find",shown,true)}`
+  ${fd?`<div class="tools"><div class="seg" role="group" aria-label="Severity">${["","HIGH","MED","LOW"].map(s=>`<button aria-pressed="${sev===s}" class="${sev===s?"on":""}" data-act="findings" data-sev="${s}" data-stay="1">${s||"All"}</button>`).join("")}</div><span class="sp"></span>${search("t_find","Search findings…")}</div>${findTable("t_find",shown,true)}`
   :`<div class="msg err">${esc((S.fd||{}).error||"findings unavailable")}</div>`}</div>`;
 }
 const num=(v,d)=>v==null?"–":Number(v).toFixed(d==null?1:d);
@@ -780,7 +836,7 @@ function settings(){
   const ts=S.cfg.targets||[];if(!ts.find(v=>v.target===S.st)&&ts.length)S.st=ts[0].target;
   const v=ts.find(x=>x.target===S.st);if(!v)return `<div class="card empty">Nothing to configure.</div>`;
   const t=v.target,groups={};v.settings.forEach(s=>(groups[s.group]=groups[s.group]||[]).push(s));const n=Object.keys(S.edits[t]||{}).length;
-  return `<div class="tools"><div class="seg">${ts.map(x=>`<button class="${x.target===t?"on":""}" data-act="st" data-t="${esc(x.target)}">${esc(x.target)}${Object.keys(S.edits[x.target]||{}).length?" •":""}</button>`).join("")}</div><span class="sp"></span>${search("t_set","Find a setting…")}</div>
+  return `<div class="tools"><div class="seg" role="group" aria-label="Service">${ts.map(x=>`<button aria-pressed="${x.target===t}" class="${x.target===t?"on":""}" data-act="st" data-t="${esc(x.target)}">${esc(x.target)}${Object.keys(S.edits[x.target]||{}).length?" •":""}</button>`).join("")}</div><span class="sp"></span>${search("t_set","Find a setting…")}</div>
   <div class="card"><h2>${ico("settings")} ${esc(t)} <span class="who">applied by restarting <b>${esc(v.service)}</b> · version ${esc(v.version||"none")}${v.saved_by?" by "+esc(v.saved_by)+" "+esc(ago(v.saved_at)):""}</span></h2>
     ${v.writable?`<div class="msg err">Cannot save: ${esc(v.writable)}</div>`:""}${admin()?"":`<div class="msg">Read-only role: you can look, not change.</div>`}
     <div id="t_set">${Object.entries(groups).map(([g,ss])=>`<section data-r><h3>${esc(g)}</h3>${GROUP_HELP[g]?`<p class="who">${esc(GROUP_HELP[g])}</p>`:""}<div class="grid">${ss.map(s=>fieldHtml(t,s,v.effective,v.override)).join("")}</div></section>`).join("")}</div>
@@ -812,7 +868,7 @@ document.addEventListener("change",ev=>{const el=ev.target;if(!el.dataset)return
   if(el.dataset.f==="cq"){S.cq[el.dataset.k]=el.value;S.cq.offset=0;render();return;}});
 document.addEventListener("submit",ev=>{const f=ev.target;if(f.dataset&&f.dataset.form==="cve"){ev.preventDefault();S.cq.search=f.elements.search.value.trim();S.cq.offset=0;
   if(/^(CVE-\d{4}-\d{4,}|GHSA-[\w-]+)$/i.test(S.cq.search))S.cq.watched="";render();}});
-const msg=(id,html,cls)=>{const e=$(id);if(e)e.innerHTML=`<div class="msg ${cls||""}">${html}</div>`;};
+const msg=(id,html,cls)=>{const e=$(id);if(e){e.innerHTML=`<div class="msg ${cls||""}">${html}</div>`;$("say").textContent=(cls==="err"?"Error: ":"")+e.textContent;}};   // and out loud
 const errs=d=>d.errors?Object.entries(d.errors).map(([k,v])=>`<div><span class="mono">${esc(k)}</span>: ${esc(v)}</div>`).join(""):esc(d.error||"failed");
 const diffT=ch=>ch.length?`<div class="wrap"><table class="diff"><thead><tr><th>Setting</th><th>Now</th><th>After</th></tr></thead><tbody>${ch.map(c=>`<tr><td class="mono">${esc(c.key)}</td><td class="mono">${esc(JSON.stringify(c.from))}</td><td class="mono">${esc(JSON.stringify(c.to))}${c.reset?" (reset)":""}</td></tr>`).join("")}</tbody></table></div>`:"no changes";
 document.addEventListener("keydown",ev=>{if(ev.key!=="Enter"&&ev.key!==" ")return;const b=ev.target;if(b&&b.dataset&&b.dataset.act&&(b.tagName==="TR"||b.tagName==="DIV")){ev.preventDefault();b.click();}});
@@ -824,7 +880,7 @@ document.addEventListener("click",async ev=>{
   if(a==="tab"){S.hl=null;go(b.dataset.tab);return;}
   if(a==="host"){go("host/"+encodeURIComponent(b.dataset.h));return;}
   if(a==="hostlog"){S.af={host:b.dataset.h};go("activity");return;}
-  if(a==="act"){S.focus="act_"+b.dataset.id;go("actions");return;}
+  if(a==="act"){S.focus="act_"+b.dataset.id;go(LANE_PAGE[b.dataset.lane]||"actions");return;}
   if(a==="svc"){S.hl=b.dataset.svc;S.focus="svc_"+b.dataset.svc;go("services");return;}
   if(a==="findings"){S.ff={sev:b.dataset.sev||""};S.sec="findings";if(b.dataset.stay){render();return;}go("security/findings");return;}
   if(a==="cvetier"){S.cq={watched:"true",tier:b.dataset.tier};go("security/cves");return;}
@@ -855,12 +911,13 @@ document.addEventListener("click",async ev=>{
     if(!Object.keys(settings).length){msg("bkmsg","no changes");return;}
     const pre=await api("/api/config/labxdr/validate",{body:{settings}});if(!pre.ok){msg("bkmsg",errs(pre.data),"err");return;}
     if(!pre.data.changes.length){msg("bkmsg","no changes");return;}
-    if(!confirm(`Save ${pre.data.changes.length} backup change${pre.data.changes.length>1?"s":""} and restart labxdr? What changes on a host then waits for your approval in Needs you.`))return;
+    if(!confirm(`Save ${pre.data.changes.length} backup change${pre.data.changes.length>1?"s":""} and restart labxdr? What changes on a host then waits for your approval in Lab changes.`))return;
     const r=await api("/api/config/labxdr",{body:{settings,note:"backups page",expect:S.bk.version||"",apply:true}});
     if(!r.ok){msg("bkmsg",errs(r.data),"err");return;}
-    S.bkSet={};await render();msg("bkmsg",`saved version ${esc(r.data.version)}. `+(r.data.applied?"labxdr restarted: approve each host's change in Needs you; the agents apply it on their next poll.":esc(r.data.apply_detail||"")),"ok");return;}
+    S.bkSet={};await render();msg("bkmsg",`saved version ${esc(r.data.version)}. `+(r.data.applied?`labxdr restarted: approve each host's change in <button class="lnk" data-act="tab" data-tab="changes">Lab changes</button>; the agents apply it on their next poll.`:esc(r.data.apply_detail||"")),"ok");return;}
   if(a==="logout"){await api("/api/logout",{body:{}});S=Object.assign(S,{role:null,csrf:null,edits:{},logs:{},af:{},q:{},open:{},newcl:null});$("main").innerHTML="";chatReset();showLogin();return;}
-  if(a==="nav"){document.body.classList.toggle("navopen");return;}
+  if(a==="nav"){navOpen(!document.body.classList.contains("navopen"));return;}
+  if(a==="skip"){$("main").focus();return;}
   if(a==="theme"){try{localStorage.setItem("lab-theme",document.documentElement.dataset.theme==="light"?"dark":"light");}catch(e){}THEME();return;}
   if(a==="copy"){const t=b.dataset.t||"";b.textContent=await copyText(t)?"copied":"select it";setTimeout(()=>{b.textContent="copy";},1500);return;}
   if(a==="decide"){const id=b.dataset.id,d=b.dataset.d,pw=$("pw_"+id),act=((S.rv||{}).actions||[]).find(x=>x.id===id)||{};
@@ -934,11 +991,11 @@ function backups(){
   const srv=b.server?(b.server.up?pill("backup server up","ok"):pill("backup server not answering: start the backup profile","bad")):pill("no backup server configured","warn");
   const body=tab==="incl"?bkIncluded():tab==="sched"?bkSchedules():tab==="sizes"?bkSizes():tab==="browse"?bkBrowse():bkHostsTab();
   const saveBar=["hosts","incl","sched"].includes(tab)?`<div class="bar-actions"><div id="bkmsg"></div><div class="row"><button class="b pri" data-act="bksave" ${admin()?"":"disabled"}>Save and restart labxdr</button><button class="b" data-act="bkdiscard">Discard</button>
-    <span id="bkdirty" class="pill warn ${bkDirty()?"":"hide"}">unsaved changes</span><span class="sp"></span><span class="who">Each change becomes a request in <button class="lnk" data-act="tab" data-tab="actions">Needs you</button>; the hosts change only after you approve it.</span></div></div>`:"";
+    <span id="bkdirty" class="pill warn ${bkDirty()?"":"hide"}">unsaved changes</span><span class="sp"></span><span class="who">Each change becomes a request in <button class="lnk" data-act="tab" data-tab="changes">Lab changes</button>; the hosts change only after you approve it.</span></div></div>`:"";
   return `<div class="kpis">${kpi("Switched on",on,"","host × kind")}${kpi("Running as set",cur+" / "+on,cur===on?"ok":"warn","scheduled with the current settings")}${kpi("Last run failed",fail,fail?"bad":"ok")}
     ${kpi("Stored on the server",st?bytes(st.total):"–","",st?Object.keys(st.repos||{}).length+" repositories, measured "+ago(st.time):"measured hourly once the server answers")}</div>
   <div class="card"><h2>${ico("backups")} Backups <span class="sp"></span>${srv} ${x?"":pill("XDR detail unavailable: "+(((b.xdr||{}).error)||"labxdr"),"warn")}</h2>
-  <div class="tools"><div class="seg" role="tablist">${BK_TABS.map(([k,l])=>`<button role="tab" aria-selected="${k===tab}" class="${k===tab?"on":""}" data-act="bkt" data-k="${k}">${esc(l)}</button>`).join("")}</div></div>
+  <div class="tools"><div class="seg" role="group" aria-label="Backups view">${BK_TABS.map(([k,l])=>`<button aria-pressed="${k===tab}" class="${k===tab?"on":""}" data-act="bkt" data-k="${k}">${esc(l)}</button>`).join("")}</div></div>
   ${admin()?"":`<div class="msg">Read-only role: you can look, not change${tab==="browse"?" (browsing needs the admin role)":""}.</div>`}
   ${body}${saveBar}</div>`;}
 function bkLast(m){if(!m||!m.last)return"";const l=m.last;
@@ -947,13 +1004,19 @@ function bkLast(m){if(!m||!m.last)return"";const l=m.last;
 function bkSrcNote(){const src=bkSetting("backup.desktop_source")||"",want=bkWant(),on=Object.keys(want).filter(h=>want[h].desktop);
   if(!on.length||(src&&(want[src]||{}).desktop))return "";
   return `<div class="msg err" id="bksrcnote">${src?`<b>${esc(src)}</b> is the desktop look's source but has Desktop look off, so it publishes nothing`:"Desktop look is on, but no source host is picked, so nothing is copied"}: press <b>Make source</b> beside the host the others should copy.</div>`;}
+// where the request for a difference stands: a link to its card, never "waiting for you" about something that is not
+function bkAsk(st,what){const q=st.request;
+  if(!q)return pill("request follows at the next check","mut");
+  const [t,c]={approved:["approved: waiting for the host","acc"],dispatched:["approved: waiting for the host","acc"],manual:["the host cannot do it yet","warn"],rejected:[what+" rejected","mut"],
+    failed:[what+" failed","bad"],refused:[what+" refused by the host","bad"],rolled_back:["undone","mut"],executed:["applied: checking","acc"]}[q.state]||[what+" waits for your approval","warn"];
+  return `<button class="pill ${c}" data-act="act" data-lane="lab" data-id="${esc(q.id)}">${esc(t)}</button>`;}
 function bkHostsTab(){
   const b=S.bk||{},x=bkX()||{},set=b.setting||{},want=bkWant(),src=bkSetting("backup.desktop_source")||"",dis=admin()?"":"disabled",hosts=bkHosts();
   const cell=(h,m)=>{const v=(want[h]||{})[m],saved=((set["backup.hosts"]||{})[h]||{})[m],st=(((x.hosts||{})[h]||{}).modes||{})[m]||{},def=bkSetting("backup.schedule."+m)||"daily";
     const val=v===true?"on":(v||"off");let info="";
     if(st.scheduled&&v&&st.current)info+=pill("scheduled "+st.scheduled,"ok")+(admin()?` <button class="b sm" data-act="runbackup" data-h="${esc(h)}" data-m="${esc(m)}" title="run this backup now instead of waiting for the schedule">Run now</button>`:"");
-    else if(st.scheduled&&!v)info+=pill(saved?"removal waits for your approval":"save to remove","warn");
-    else if(v&&JSON.stringify(v)===JSON.stringify(saved))info+=`<button class="pill warn" data-act="tab" data-tab="actions">waiting for your approval</button>`;
+    else if(st.scheduled&&!v)info+=saved?pill("save to remove","warn"):bkAsk(st,"removal");
+    else if(v&&JSON.stringify(v)===JSON.stringify(saved))info+=bkAsk(st,"change");
     else if(v)info+=pill("save to apply","mut");
     const role=m==="desktop"?(h===src?"source: the others copy this host":v&&src?"copies "+src:""):m==="sync"&&v?"with every sync host":"";
     const mk=m==="desktop"&&h!==src&&admin()?` <button class="b sm" data-act="bksrc" data-h="${esc(h)}" title="publish the desktop look from ${esc(h)}; every other host with Desktop look on copies it">Make source</button>`:"";
@@ -1116,7 +1179,7 @@ function audit(d){const c=d.chain||{},es=d.entries||[];
   <div class="wrap tall"><table id="t_aud"><thead><tr>${th("t_aud","When",0)}${th("t_aud","Who",1)}${th("t_aud","Action",2)}${th("t_aud","Result",3)}<th>Detail</th></tr></thead><tbody>
   ${es.map(e=>{const det=Object.entries(e).filter(([k,v])=>!["ts","who","role","ip","action","ok","prev","hash"].includes(k)&&v!==null&&v!==""&&!(Array.isArray(v)&&!v.length)).map(([k,v])=>`${k}=${typeof v==="object"?JSON.stringify(v):v}`).join(" ");
     return `<tr data-r><td class="mono nw" data-v="${esc(e.ts)}">${when(e.ts)}</td><td>${esc(e.who)}</td><td class="mono">${esc(e.action)}</td><td>${e.ok?pill("ok","ok"):pill("failed","bad")}</td><td class="mono who">${esc(det)}</td></tr>`;}).join("")||emptyRow(5,"Nothing audited yet")}</tbody></table><div class="empty hide" data-none="t_aud">Nothing matches.</div></div></div>`;}
-setInterval(()=>{if(S.role&&(["overview","hosts","actions","host","fixes"].includes(S.tab)||(S.tab==="addclient"&&S.newcl))&&document.visibilityState==="visible"&&!busy())render();},20000);
+setInterval(()=>{if(S.role&&(["overview","hosts","actions","changes","host","fixes"].includes(S.tab)||(S.tab==="addclient"&&S.newcl))&&document.visibilityState==="visible"&&!busy())render();},20000);
 /*CHAT_JS*/
 start();
 </script></body></html>

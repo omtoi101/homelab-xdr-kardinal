@@ -45,7 +45,7 @@ details.stq{margin-bottom:8px;font-size:12px;color:var(--mut)}details.stq summar
 #chatbtn .cnt{font-size:11px;padding:0 6px;border-radius:999px;background:var(--acc-bg);color:var(--acc);font-weight:600}
 @media(min-width:1200px) and (max-width:1700px){body.chaton .cols{grid-template-columns:1fr}}
 @media(max-width:1199px){.chat,.chat.wide{position:fixed;right:0;top:0;z-index:12;width:min(440px,100vw);box-shadow:-12px 0 40px rgba(0,0,0,.35)}.chat.wide{width:min(760px,92vw)}}
-@media(max-width:640px){.chat,.chat.wide{width:100vw;border-left:0}#chatbtn span.lb,.chat .exp{display:none}.cbx textarea,.cd input[type=password]{font-size:16px}}
+@media(max-width:640px){.chat,.chat.wide{width:100vw;border-left:0}.chat .exp{display:none}#chatbtn span.lb{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.cbx textarea,.cd input[type=password]{font-size:16px}}
 @media(prefers-reduced-motion:reduce){.spin{animation-duration:3s}}
 """
 

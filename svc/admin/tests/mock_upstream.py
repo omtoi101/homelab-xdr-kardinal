@@ -83,6 +83,7 @@ class Upstream:
         self.requested = {}                         # changes asked for through the cardinal: id -> row for the review
         self.card_answer = None                     # (code, answer) of the cardinal's /proposals instead of the default
         self.review_extra = []
+        self.backup_modes = {}                      # more modes of gpu1 on the Backups page
         up, d_lock = self, threading.Lock()
 
         class H(BaseHTTPRequestHandler):
@@ -134,8 +135,8 @@ class Upstream:
                     if self.headers.get("Authorization") != "Bearer " + up.read_token:
                         return self._send(401, {"error": "read bearer"})
                     up.lab_requests.append((self.path, "read"))
-                    return self._send(200, {"hosts": {"gpu1": {"agent": True, "ready": True, "modes": {"sync": {"want": "daily", "scheduled": "daily", "current": True,
-                                            "last": {"ok": True, "time": 1796000000, "files": 12, "bytes": 4096}}},
+                    return self._send(200, {"hosts": {"gpu1": {"agent": True, "ready": True, "modes": dict({"sync": {"want": "daily", "scheduled": "daily", "current": True,
+                                            "last": {"ok": True, "time": 1796000000, "files": 12, "bytes": 4096}}}, **up.backup_modes),
                                             "usage": {"time": 1796000000, "home": 9 << 30, "top": [["Videos/", 8 << 30], [".bashrc", 300]], "sync": {"Documents": 4096}}}},
                                             "settings": {"keep": [14, 8, 12]}, "storage": {"time": 1796000000, "repos": {"gpu1": {"bytes": 5 << 30}}, "total": 5 << 30},
                                             "browse": True})

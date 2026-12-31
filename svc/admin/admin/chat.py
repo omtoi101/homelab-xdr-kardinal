@@ -51,7 +51,7 @@ Rules:
 - Never make up a command, file or setting of the lab's own software. The approval gate and these guardrails cannot be switched off from here.
 - Never ask for a password or a key. The card asks for it when it is needed.
 - Answer briefly and plainly, in the user's language: what matters first, then details. Use short lists, `code` for names, and links only to console pages, \
-like [gpu1](#host/gpu1), [Needs you](#actions), [a CVE](#cve/CVE-2026-0001), [Fixes](#fixes), [Settings](#settings), [Backups](#backups), [Services](#services), [Add client](#addclient).
+like [gpu1](#host/gpu1), [Needs you](#actions), [Lab changes](#changes), [a CVE](#cve/CVE-2026-0001), [Fixes](#fixes), [Settings](#settings), [Backups](#backups), [Services](#services), [Add client](#addclient).
 
 Look-ups:
 %s

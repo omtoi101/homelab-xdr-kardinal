@@ -6,6 +6,8 @@
 # paths are taken from deploy/. Re-run it after changing LAB_DASHBOARD_TOKEN: it rewrites secrets/dashboard_metrics.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
+# shellcheck source=deploy/python.sh
+[ ! -f python.sh ] || . ./python.sh
 env_file=${LAB_ENV_FILE:-.env}
 [ -f "$env_file" ] || { echo "no $env_file here -- run: cp .env.example .env && chmod 600 .env" >&2; exit 1; }
 chmod 600 "$env_file"

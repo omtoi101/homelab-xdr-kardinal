@@ -11,19 +11,29 @@ the exact change**.
 - **Fix.** A small agent on each host runs fixed playbooks only, never free-form commands, and only for an action a person
   approved. Most changes can be rolled back.
 - **Keep.** Scheduled backups of each host into restic.
+- **For everyone.** The console works with a keyboard, a screen reader and a phone, in dark and light; every page is tested
+  against WCAG 2.2 AA.
 
 Wazuh, the AI and chat are each optional.
 
-## Install
+![The console: hosts, what waits for you, alerts and services](docs/img/status.png)
 
-On a Linux server with [Docker](https://docs.docker.com/engine/install/) (with its compose plugin), Python 3.8+ and `curl`:
+## Quick install
+
+All you need is a Linux server with [Docker](https://docs.docker.com/engine/install/) (and its compose plugin), and a user who
+may use it. No `sudo`, nothing to build:
 
 ```bash
-curl -fsSL https://github.com/omtoi101/homelab-xdr-kardinal/releases/download/v0.1.0-beta.1/get.sh | bash
+curl -fsSL https://github.com/omtoi101/homelab-xdr-kardinal/releases/download/v0.1.0-beta.2/get.sh | bash
 ```
 
 This downloads the [release](https://github.com/omtoi101/homelab-xdr-kardinal/releases), checks its SHA-256, unpacks it into
-`./homelab-xdr-kardinal` and runs its `install.sh`. To build from source instead, clone the repository and run
+`./homelab-xdr-kardinal` and runs its `install.sh`, which pulls the ready-made images from `ghcr.io`.
+
+**Or let your AI agent do it:** paste [this prompt](docs/AGENT-INSTALL.md) into Claude Code, Codex or a similar agent on the
+server.
+
+To build from source instead, clone the repository and run
 `./install.sh --build`.
 
 It asks which address to listen on, which parts you want and, optionally, for your AI model. Then it makes every password,
@@ -90,6 +100,7 @@ manages OmniRoute).
 | Read | For |
 |---|---|
 | [docs/INSTALL.md](docs/INSTALL.md) | installing, credentials, updating, removing, first problems |
+| [docs/AGENT-INSTALL.md](docs/AGENT-INSTALL.md) | the prompt that lets an AI agent install it |
 | [docs/WAZUH.md](docs/WAZUH.md) | connecting Wazuh, what is read, what never is |
 | [deploy/README.md](deploy/README.md) | every setting, HTTPS, chat approvals, backups, the security model, troubleshooting |
 | [docs/QUICKSTART.md](docs/QUICKSTART.md) | the long way: the Discord or Slack bot, and running without containers |

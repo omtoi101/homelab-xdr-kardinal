@@ -1024,6 +1024,11 @@ class Controller:
                     self._set(rec, "new", note="snooze over; finding still present")
                 if rec["state"] == "obsolete":
                     self._set(rec, "new", note="finding is back")
+                if key == "backup" and self._again(rec):
+                    for k in ("approval", "result", "verify", "decided_at", "executed_at", "withdrawn", "job", "triage"):
+                        rec.pop(k, None)                    # the ledger keeps the earlier decision; this is a new question
+                    rec["created"] = now
+                    self._set(rec, "new", note="switched again in the console")
                 if rec["state"] == "executed" and rec.get("verify") == "pending":
                     if self._seen(seen, a["host"], rec, hit=True) > rec.get("executed_at", now):   # a report from AFTER the fix still has it
                         rec["verify"] = "still_present"
@@ -1033,6 +1038,8 @@ class Controller:
                 if aid in live or rec.get("kind") == "rollback":
                     continue
                 fresh = self._seen(seen, rec["action"]["host"], rec) > rec.get("created", 0)   # its own source reported again
+                if rec.get("key") == "backup":
+                    rec["withdrawn"] = True                 # no longer what the console asks for (see _again)
                 if rec["state"] == "executed" and rec.get("verify") in ("pending", "still_present") and self._seen(seen, rec["action"]["host"], rec) > rec.get("executed_at", now):
                     rec["verify"] = "ok"
                     self.ledger("verify.ok", rec)
@@ -1053,6 +1060,22 @@ class Controller:
         for ref, text in self._drain_say():
             self._say(ref, text)
         return new
+
+    @staticmethod
+    def _again(rec):
+        """A backup switch has the same id every time it is set the same way, so one that is needed again must be asked
+        again: a change that was carried out and verified (the host has moved on since), or one that failed, was refused,
+        rejected or undone and that the console did not ask for in between. Otherwise a no stays a no."""
+        if rec["state"] == "executed" and rec.get("verify") == "ok":
+            return True
+        return bool(rec.get("withdrawn")) and (rec["state"] in ("failed", "refused", "rejected", "rolled_back")
+                                               or (rec["state"] == "executed" and rec.get("verify") == "still_present"))
+
+    @staticmethod
+    def lane(rec):
+        """Which of the console's two decision pages a record belongs to: "lab" (Lab changes: what a person switched in the
+        console, and undoing it) or "security" (Needs you: what a finding asks for). By what caused it, never by its verb."""
+        return "lab" if rec.get("key") == "backup" else "security"
 
     @staticmethod
     def _seen(seen, host, rec, hit=False):
@@ -1122,7 +1145,8 @@ class Controller:
             rec["expires_utc"] = utc(now + ttl)
             mode = self.cfg["chat"].get("reaction_approvals", "all")
             rec["reactable"] = mode == "all" or (mode == "urgent" and (rec.get("finding") or {}).get("severity") == "HIGH")
-            rec["console_url"] = self.console_url("actions")
+            rec["lane"] = self.lane(rec)
+            rec["console_url"] = self.console_url("changes" if rec["lane"] == "lab" else "actions")
             try:
                 ref = self.chat.request(rec)
             except chatmod.ChatError as e:
@@ -1369,7 +1393,7 @@ class Controller:
                             "created": utc(r["created"]) if r.get("created") else None, "approval": r.get("approval"), "result": r.get("result"),
                             "verify": r.get("verify"), "executable": ok, "why_not": why, "reactable": r.get("reactable", True),
                             "rollbackable": r["state"] == "executed" and a["verb"] in ROLLBACKABLE and r.get("kind") != "rollback",
-                            "source": "cardinal" if r.get("key") == "cardinal" else "xdr", "requested": bool(f.get("requested")), "finding_id": a.get("finding_id"), "key": r.get("key"), "rollback_of": (a.get("args") or {}).get("rollback_of"),
+                            "source": "cardinal" if r.get("key") == "cardinal" else "xdr", "requested": bool(f.get("requested")), "finding_id": a.get("finding_id"), "key": r.get("key"), "lane": self.lane(r), "rollback_of": (a.get("args") or {}).get("rollback_of"),
                             "executed_at": utc(r["executed_at"]) if r.get("executed_at") else None})
         out.sort(key=lambda x: (x["state"] not in ("awaiting", "new", "expired", "manual"), SEV_RANK.get(x["severity"], 9), x["host"]))
         return {"actions": out, "console_decisions": bool(self.cfg["approval"].get("console")), "password_from_tier": self.password_from_tier(),
@@ -1407,7 +1431,7 @@ class Controller:
                                "last_audit": utc(hs["last_audit"]) if hs.get("last_audit") else None, "os": hs.get("os"), "capabilities": hs.get("capabilities"), "findings": counts,
                                "backup": self.backups.summary(host, hs), "wazuh": self._wazuh_summary(hs)}
             acts = [{"id": r["action"]["id"], "host": r["action"]["host"], "verb": r["action"]["verb"], "tier": r["action"]["tier"], "state": r["state"],
-                     "severity": r["finding"].get("severity"), "finding": chatmod.shorten(r["finding"].get("text", ""), 300), "verify": r.get("verify")}
+                     "severity": r["finding"].get("severity"), "finding": chatmod.shorten(r["finding"].get("text", ""), 300), "verify": r.get("verify"), "lane": self.lane(r)}
                     for r in self.store.state["actions"].values() if r["state"] in OPEN_STATES or r.get("verify") == "still_present"]
             return {"hosts": hosts, "open_actions": sorted(acts, key=lambda x: (SEV_RANK.get(x["severity"], 9), x["host"])), "cycle": {k: v for k, v in self.store.state["cycle"].items() if k != "diffed"}}
 

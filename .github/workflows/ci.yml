@@ -54,6 +54,16 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  console-browser:
+    # every page of the console against WCAG 2.2 AA, both themes and a phone, then keyboard, focus and announcements
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: {node-version: "22"}
+      - run: npm i --no-save --no-audit --no-fund playwright-core@1 axe-core@4
+      - run: CHROMIUM="$(command -v google-chrome)" node svc/admin/tests/browser.mjs
+
   deploy-stack:
     # the unified compose stack for real: build the lab images, bring the core + admin panel up, probe every service
     # and the links between them (dashboard -> labxdr read API, Prometheus -> every target with its bearer file, the

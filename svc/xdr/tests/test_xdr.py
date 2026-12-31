@@ -1675,6 +1675,84 @@ class Backups(unittest.TestCase):
         last["desktop"] = {"ok": True, "sha256": "cd" * 32, "role": "publish"}
         self.assertEqual(ctl.backups.poll_extra("homeserver", ctl.store.state["hosts"]["homeserver"])["desktop"]["sha256"], "cd" * 32)
 
+    def desktop(self, host):
+        """The desktop-look request open for this host, as the console's review lists it, or None."""
+        return next((a for a in self.ctl.review()["actions"] if a["host"] == host and a["args"].get("mode") == "desktop"
+                     and a["state"] in ("new", "awaiting", "expired", "manual")), None)
+
+    def move(self, source):
+        self.ctl.cfg["backup"]["desktop_source"] = source
+        for _ in range(3):                              # a cycle asks about a few things at a time
+            self.ctl.run_cycle("test")
+
+    def test_switching_the_source_back_asks_again(self):
+        """A -> B -> A: the second A is the same action (same id) as the first, long approved and verified. It used to
+        count as done: nobody was asked and the host kept its old role."""
+        lab, ctl, ag = self.lab, self.ctl, self.ag
+        ctl.cfg["backup"]["hosts"] = {"homeserver": {"desktop": True}, "gpu1": {"desktop": True}}
+        unit = Path(self.sd, f"lab-backup-desktop-{self.user}.service")
+        ag.poll()
+        for source, role in (("homeserver", "publish"), ("gpu1", "sync"), ("homeserver", "publish"), ("gpu1", "sync")):
+            self.move(source)
+            req = self.desktop("homeserver")
+            self.assertTrue(req, f"asked to {role}")
+            self.assertEqual((req["args"]["role"], req["state"], req["approval"], req["result"], req["verify"]), (role, "awaiting", None, None, None),
+                             "a new request carries nothing of the last time it was approved")
+            self.approve_all(host="homeserver")
+            ag.poll()
+            self.assertIn(f"LAB_BACKUP_DESKTOP_ROLE={role}", unit.read_text())
+            ag.poll()
+            ctl.run_cycle("test")
+            self.assertIsNone(self.desktop("homeserver"), "done: not asked twice")
+
+    def test_a_rejected_switch_is_asked_again_only_after_it_was_taken_back(self):
+        lab, ctl, ag = self.lab, self.ctl, self.ag
+        ctl.cfg["backup"]["hosts"] = {"homeserver": {"desktop": True}}
+        ag.poll()
+        self.move("homeserver")
+        rec = next(r for r in lab.recs(state="awaiting") if r["action"]["args"].get("mode") == "desktop")
+        with ctl.store.lock:
+            ctl._reject(rec, "console", "admin")
+        self.move("homeserver")
+        self.assertIsNone(self.desktop("homeserver"), "a no stays a no while the switch stays as it is")
+        self.assertEqual(ctl.backups.view()["hosts"]["homeserver"]["modes"]["desktop"]["request"], {"id": rec["action"]["id"], "state": "rejected"})
+        ctl.cfg["backup"]["hosts"] = {"homeserver": {}}
+        ctl.run_cycle("test")
+        ctl.cfg["backup"]["hosts"] = {"homeserver": {"desktop": True}}
+        self.move("homeserver")
+        self.assertEqual(self.desktop("homeserver")["state"], "awaiting", "switched off and on again: a new request")
+
+    def test_the_backups_page_knows_a_changed_role_is_not_running_yet(self):
+        ctl, ag = self.ctl, self.ag
+        ctl.cfg["backup"]["hosts"] = {"homeserver": {"desktop": True}, "gpu1": {"desktop": True}}
+        ag.poll()
+        self.move("homeserver"); self.approve_all(host="homeserver"); ag.poll(); ag.poll()
+        ctl.run_cycle("test")
+        look = lambda: ctl.backups.view()["hosts"]["homeserver"]["modes"]["desktop"]
+        self.assertEqual((look()["current"], look()["request"]), (True, None))
+        self.move("gpu1")
+        self.assertFalse(look()["current"], "still publishing, but it should copy gpu1 now")
+        self.assertEqual(look()["request"], {"id": self.desktop("homeserver")["id"], "state": "awaiting"})
+
+    def test_lab_changes_and_security_fixes_are_told_apart(self):
+        """What a person switched in the console (backups, and undoing them) vs what a finding asks for."""
+        lab, ctl, ag = self.lab, self.ctl, self.ag
+        ag.poll()
+        ctl.run_cycle("test")
+        for acts in (ctl.review()["actions"], ctl.summary()["open_actions"]):
+            self.assertEqual({a["id"] for a in acts if a["lane"] == "lab"}, {r["action"]["id"] for r in lab.recs() if r["key"] == "backup"})
+            self.assertEqual({a["lane"] for a in acts}, {"lab", "security"})
+        for r in lab.recs(state="awaiting"):
+            self.assertTrue(r["console_url"].endswith("#changes" if r["key"] == "backup" else "#actions") or not r["console_url"], r["console_url"])
+        done = self.approve_all()
+        ag.poll()
+        with mock.patch.dict(os.environ, {"LAB_CONSOLE_URL": "http://homeserver:8090"}):
+            ctl._command({"op": "rollback", "id": done[0]["action"]["id"], "by": "admin"})
+            ctl.run_cycle("test")
+        rb = next(r for r in lab.recs() if r["kind"] == "rollback")
+        self.assertEqual(ctl.lane(rb), "lab", "undoing a lab change is a lab change")
+        self.assertEqual(rb["console_url"], "http://homeserver:8090/#changes")
+
     def test_agent_refuses_what_its_policy_and_homes_do_not_allow(self):
         ag = self.ag
         ag.poll()                                       # the controller's backup block: past the "no server address" refusal
