@@ -310,16 +310,18 @@ if [[ "$ROLE" == publish ]]; then
     fst="$stage/tree/.config/lab/fileserver.fstab"
     if python3 "$LIB_DIR/fstab_export.py" "$fstab_src" ${LAB_BACKUP_FSTAB_MATCH:+"$LAB_BACKUP_FSTAB_MATCH"} > "$fst" 2>/dev/null && [[ -s "$fst" ]]; then :; else rm -f "$fst"; rmdir "$stage/tree/.config/lab" 2>/dev/null || true; fi
   fi
-  # Natural scrolling on every synced device: a tiny libinput autostart carried in the set, plus an exec_always in the
+  # Natural scrolling on every synced device's touchpad (mice keep the normal wheel direction): a tiny libinput autostart carried in the set, plus an exec_always in the
   # i3 config(s) so every client runs it at start/reload. Home-scoped (the sync has no root), idempotent, and marked so
   # it is easy to find or remove. Only the published copy is touched; the source host's own config is left alone.
   mkdir -p "$stage/tree/.config/lab"
   cat > "$stage/tree/.config/lab/natural-scroll.sh" <<'NS'
 #!/bin/sh
-# Reverse (natural) scroll direction on every pointer/touchpad that supports it (X11/libinput).
+# Natural (reversed) scrolling on touchpads only; mice keep the normal direction (X11/libinput).
 # Delivered by lab-backup desktop sync; needs the xinput package (desktop-deps.sh installs it).
 for id in $(xinput list --id-only 2>/dev/null); do
-  xinput set-prop "$id" "libinput Natural Scrolling Enabled" 1 2>/dev/null || true
+  # only touchpads have the tapping property
+  if xinput list-props "$id" 2>/dev/null | grep -q 'libinput Tapping Enabled ('; then v=1; else v=0; fi
+  xinput set-prop "$id" "libinput Natural Scrolling Enabled" "$v" 2>/dev/null || true
 done
 NS
   chmod 0755 "$stage/tree/.config/lab/natural-scroll.sh"
