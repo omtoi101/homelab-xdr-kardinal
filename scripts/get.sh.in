@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# get.sh -- download Homelab XDR Kardinal @VERSION@, check it, unpack it and run its installer.
+#
+#   curl -fsSL https://github.com/omtoi101/homelab-xdr-kardinal/releases/download/@VERSION@/get.sh | bash
+#   curl -fsSL .../get.sh | bash -s -- --yes --bind 192.168.1.10        # options go to install.sh
+#
+# LAB_DIR: where to put it (default ./homelab-xdr-kardinal). Run it there again to update: settings, passwords and changed
+# files in deploy/config/ are kept. LAB_RELEASE_URL: a mirror of the release's files (the checksum below still applies).
+set -euo pipefail
+
+main() {      # a function: a download cut off half-way runs nothing
+  local version='@VERSION@' sha256='@SHA256@'
+  local url=${LAB_RELEASE_URL:-https://github.com/omtoi101/homelab-xdr-kardinal/releases/download/$version}
+  local dir=${LAB_DIR:-homelab-xdr-kardinal} file=homelab-xdr-kardinal-$version.tar.gz c f rel arg ask=1
+  die() { printf '\nget.sh: %s\n' "$*" >&2; exit 1; }
+  for c in curl tar sha256sum; do command -v "$c" >/dev/null || die "$c is missing: install it first"; done
+  [ ! -e "$dir/.git" ] || die "$dir is a git checkout: update it with git pull && ./install.sh"
+  if [ -d "$dir" ] && [ -n "$(ls -A "$dir")" ] && [ ! -f "$dir/deploy/docker-compose.yml" ]; then
+    die "$dir exists and is something else. Set LAB_DIR to another place"
+  fi
+
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  echo "Downloading $version"
+  curl -fsSL -o "$tmp/$file" "$url/$file" || die "could not download $url/$file"
+  echo "$sha256  $tmp/$file" | sha256sum -c --quiet - || die "the download does not match its SHA-256: nothing was installed"
+  mkdir "$tmp/new"; tar -xzf "$tmp/$file" -C "$tmp/new" --strip-components=1 --no-same-owner
+
+  for f in "$tmp"/new/deploy/config/*; do       # a config you changed stays; the new one goes beside it
+    rel=deploy/config/${f##*/}
+    if [ -f "$dir/$rel" ] && ! cmp -s "$f" "$dir/$rel"; then
+      mv "$f" "$f.new"; echo "Kept your $rel; the new version is $rel.new"
+    fi
+  done
+  mkdir -p "$dir"; cp -R "$tmp/new/." "$dir/"
+  rm -rf "$tmp"; trap - EXIT
+  echo "Unpacked into $dir"
+
+  cd "$dir"
+  for arg in "$@"; do case "$arg" in --yes|-y|--check|--passwords|--help|-h) ask=0 ;; esac; done
+  if [ "$ask" = 0 ]; then exec ./install.sh "$@" </dev/null; fi
+  # stdin is this script when piped: the installer's questions need the terminal
+  if ! { : </dev/tty; } 2>/dev/null; then die "no terminal to ask questions on: cd $dir && ./install.sh --yes (see --help)"; fi
+  exec ./install.sh "$@" </dev/tty
+}
+
+main "$@"

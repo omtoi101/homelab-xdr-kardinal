@@ -172,7 +172,7 @@ that works under another name refuses the line (`--replace` renames it). The sam
 docker compose exec labxdr lab-xdr install-command gpu1      # every other controller command: docker compose exec labxdr lab-xdr ...
 ```
 
-**Updates are automatic.** After `git pull && docker compose up -d --build labxdr`, each agent sees on its next poll that the
+**Updates are automatic.** After `docker compose pull && docker compose up -d`, each agent sees on its next poll that the
 client files changed, downloads them over its signed connection, runs the new agent's self-test, switches, and goes back
 to the old files if the new agent cannot poll. Add client shows each host's version. This covers the agent, the audit
 and the backup scripts; the policy, the systemd unit and packages change only when you run the line from *Update or
@@ -227,7 +227,7 @@ controller, approve with `docker compose exec labxdr lab-xdr approve ID --code C
 | check the decision ledger is intact | `docker compose exec labxdr lab-xdr ledger-verify` |
 | check the dashboard's own view | `docker compose exec dashboard lab-dashboard check` |
 | logs of one service | `docker compose logs -f labxdr` |
-| update | `git pull`, then `docker compose build`, then `docker compose up -d` (add `--profile ...` for the optional services). Volumes are kept. The hosts' agents then update themselves |
+| update | `docker compose pull && docker compose up -d`; built from source: `git pull`, then `../install.sh` (add `--profile ...` for the optional services). Volumes are kept. The hosts' agents then update themselves |
 | add a host, or see which client version each runs | the console, *Hosts -> Add client* (or `docker compose exec labxdr lab-xdr install-command HOST`) |
 | back up | the `lab_labxdr-data` volume (host secrets, state, ledger) and `.env` + `secrets/`; also `lab_cve-data` for cve-intel |
 | stop | `docker compose down`. Add `-v` only to delete all data, including the enrolled host secrets |
@@ -307,7 +307,8 @@ layout with `python3 migrate-env.py` (in `deploy/`; `--dry-run` first): every va
 | `LAB_SECRETS_DIR` | `./secrets` | where `gen-secrets.sh` writes, and compose mounts, the secret files |
 | `LABXDR_ALERTS_TOKEN` | *(gen-secrets)* | Alertmanager's bearer for labxdr's alert relay (`secrets/labxdr_alerts`) |
 | `LAB_BACKUP_DIR`, `LAB_BACKUP_CIFS_*` | the `backup-data` volume | where the backup server keeps the repositories (see *Backups*) |
-| `LAB_IMAGE_TAG`, `LAB_CVE_IMAGE_TAG` | `1.0`, `1.0.0` | tags of the images the stack builds (`smoke.sh` uses `smoke`) |
+| `LAB_IMAGE_TAG`, `LAB_CVE_IMAGE_TAG` | `beta` | tag of the lab's images: `beta` is the newest beta, `v0.1.0-beta.1` stays on that release. The second is only for cve-intel |
+| `LAB_IMAGE_REGISTRY` | `ghcr.io/omtoi101/homelab-xdr-kardinal` | where they come from. `localhost/lab` (set by `install.sh --build`): built here |
 | `LAB_PORT_*` | see below | host ports |
 
 Do not put a comment on the same line as a value in `.env`. Compose reads `LAB_PORT_XDR=   # 8787` as the value
@@ -567,7 +568,7 @@ Agents keep working if `LAB_BIND` and `LAB_PORT_XDR` match the old listen addres
 | Alertmanager logs `Notify attempt failed` | labxdr is down, or `secrets/labxdr_alerts` does not match `LABXDR_ALERTS_TOKEN` (an older `.env`): run `./gen-secrets.sh`, then `docker compose up -d --force-recreate labxdr alertmanager` |
 | alerts reach the activity log but not Discord | the XDR's chat backend is `console`, or the bot cannot post in `chat.discord.channel_id`: `docker compose logs labxdr \| grep 'alert relay'` |
 | the dashboard event feed is empty | nothing has written to a spool yet. Events come from the XDR (actions, alerts) and from producers on this host writing to `LAB_HOST_SPOOL_DIR` |
-| the admin panel says *cannot save: /var/lib/lab/overrides is not writable* | the `lab-overrides` volume was created by an older labxdr or dashboard image. Rebuild them (`docker compose build`), then `docker compose down` (keeps data), `docker volume rm lab_lab-overrides`, and `docker compose --profile admin up -d` |
+| the admin panel says *cannot save: /var/lib/lab/overrides is not writable* | the `lab-overrides` volume was created by an older labxdr or dashboard image. Update them (`docker compose pull`), then `docker compose down` (keeps data), `docker volume rm lab_lab-overrides`, and `docker compose --profile admin up -d` |
 | the admin panel shows *Docker: cannot reach the Docker socket proxy* | `docker compose --profile admin ps docker-proxy` and its logs. On a host where the socket is elsewhere (rootless Docker), change the proxy's socket mount |
 | a setting saved in the panel has no effect | the service reads it at start: use *Save and restart*, or restart it from *Services*. labxdr's activity log lists what it applied and what it refused |
 | `docker compose up` says `required variable LAB_ADMIN_TOKEN is missing` | your `.env` predates the admin panel. Run `./gen-secrets.sh`: it adds the missing lines |

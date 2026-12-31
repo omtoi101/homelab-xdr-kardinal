@@ -319,6 +319,32 @@ else
   echo "skip docker compose config (docker compose plugin not installed)"
 fi
 
+# --- the release download (scripts/release.sh) and its installer script
+if git rev-parse HEAD >/dev/null 2>&1; then
+  rel=$(mktemp -d)
+  t "release: the download, its checksums and get.sh are made" bash -c 'bash ../scripts/release.sh bundle v0.0.0-beta.1 "$0" && cd "$0" && sha256sum -c SHA256SUMS && ! grep -q "@[A-Z0-9]*@" get.sh && bash -n get.sh' "$rel"
+  t "release: every repo file the compose mounts is in the download, and nothing private is" bash -c '
+    tar -tzf "$0"/*.tar.gz | sed "s#^[^/]*/##" > "$0/list"
+    for p in $(grep -oE "^ +- (\.\./|\./)[^:]+:" docker-compose.yml | sed -E "s/^ +- //; s/:$//"); do
+      case "$p" in ../*) p=${p#../} ;; ./*) p=deploy/${p#./} ;; esac
+      grep -qE "^$p(/|$)" "$0/list" || { echo "not in the download: $p (scripts/release.sh, bundle_files)"; exit 1; }
+    done
+    for p in install.sh LICENSE deploy/.env.example deploy/gen-secrets.sh deploy/config/labxdr.config.json svc/gateway/lab-omniroute.py svc/t3code/Dockerfile svc/xdr/deploy/install-agent.ps1 svc/xdr/agent/labagent.py svc/xdr/audit/lab-audit.ps1; do
+      grep -qx "$p" "$0/list" || { echo "not in the download: $p"; exit 1; }; done
+    ! grep -E "(^|/)(\.env|secrets|tests)(/|$)" "$0/list"' "$rel"
+  t "get.sh: unpacks, keeps .env and a changed config, refuses a wrong checksum and a foreign directory" bash -c '
+    cd "$0"; export LAB_RELEASE_URL="file://$0" LAB_DIR="$0/in"
+    bash get.sh --help >/dev/null && [ -x in/install.sh ] || exit 1
+    echo mine > in/deploy/.env; echo "{}" > in/deploy/config/labxdr.config.json
+    bash get.sh --help >/dev/null && grep -qx mine in/deploy/.env && grep -qx "{}" in/deploy/config/labxdr.config.json && [ -s in/deploy/config/labxdr.config.json.new ] || exit 1
+    mkdir other && touch other/x && ! LAB_DIR="$0/other" bash get.sh --help || exit 1
+    echo x >> homelab-xdr-kardinal-v0.0.0-beta.1.tar.gz; ! LAB_DIR="$0/bad" bash get.sh --help && [ ! -e bad ]' "$rel"
+  rm -rf "$rel"
+fi
+t "the lab's images come from one registry setting; T3 Code (it holds Claude Code) is never published or pulled" bash -c '
+  [ "$(grep -cE "image: \\$\{LAB_IMAGE_REGISTRY:-ghcr\.io/omtoi101/homelab-xdr-kardinal\}/" docker-compose.yml)" = 9 ] &&
+  grep -A1 "image: lab-t3code:" docker-compose.yml | grep -q "pull_policy: never" && ! sed -n "/^images=/,/\"$/p" ../scripts/release.sh | grep t3code'
+
 rm -f /tmp/deploy-test.$$
 [ $fail -eq 0 ] && echo "deploy: all passed" || echo "deploy: FAILED"
 exit $fail

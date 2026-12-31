@@ -6,6 +6,7 @@
 #   ./install.sh --yes --bind 192.168.1.10 --with cve,backup,alerts,home,ai --llm http://192.168.1.20:8080/v1
 #   ./install.sh --passwords                        show every address, user name and password again
 #   ./install.sh --check                            only check that this machine can run it
+#   ./install.sh --build                            build the images from this git checkout instead of downloading them
 #
 #   --bind IP      the address of this server the services listen on (LAN or VPN; 127.0.0.1 = this machine only)
 #   --with LIST    comma-separated parts: cve, backup, alerts, home, ai (default: cve,backup,alerts, and ai when a model is given)
@@ -24,9 +25,9 @@ env_file=.env
 say()  { printf '\n== %s\n' "$*"; }
 note() { printf '   %s\n' "$*"; }
 die()  { printf '\ninstall: %s\n' "$*" >&2; exit 1; }
-usage() { sed -n '2,18p' "$root/install.sh" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,19p' "$root/install.sh" | sed 's/^# \{0,1\}//'; }
 
-yes=0; bind=""; parts=""; llm=""; model=""; mode=install
+yes=0; bind=""; parts=""; llm=""; model=""; mode=install; build=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --yes|-y) yes=1 ;;
@@ -34,6 +35,7 @@ while [ $# -gt 0 ]; do
       case "$1" in --bind) bind=$2 ;; --with) parts=$2 ;; --llm) llm=$2 ;; --model) model=$2 ;; esac; shift ;;
     --passwords) mode=passwords ;;
     --check) mode=check ;;
+    --build) build=1 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "unknown option: $1" ;;
   esac
@@ -115,7 +117,7 @@ here=$(pwd -P)
 other=$(docker ps -a --filter "label=com.docker.compose.project=$project" --format '{{.Label "com.docker.compose.project.working_dir"}}' | sort -u | grep -vxF "$here" | head -1 || true)
 [ -z "$other" ] || die "a compose project called '$project' already runs from $other.
          Installing here would take over its containers and data. Run install.sh there, or give this copy its own name
-         and ports in deploy/.env (COMPOSE_PROJECT_NAME, LAB_IMAGE_TAG, LAB_CVE_IMAGE_TAG, LAB_PORT_*)."
+         and ports in deploy/.env (COMPOSE_PROJECT_NAME, LAB_PORT_*)."
 [ "$mode" = check ] && { note "this machine can run it"; exit 0; }
 
 # ------------------------------------------------------------------------------------------------------- 2. settings
@@ -149,6 +151,10 @@ except OSError:
     sys.exit(1)
 PY
 put LAB_BIND "$bind"
+if [ "$build" = 1 ]; then
+  [ -f "$root/svc/admin/Dockerfile" ] || die "--build needs the source code: git clone https://github.com/omtoi101/homelab-xdr-kardinal"
+  put LAB_IMAGE_REGISTRY localhost/lab      # remembered: a later run builds again. Blank it in .env to download instead
+fi
 
 had_ai=0; [ -z "$(get LAB_LLAMA_SERVERS)$(get ANTHROPIC_API_KEY)" ] || had_ai=1
 if [ -n "${ANTHROPIC_API_KEY:-}" ] && [ -z "$(get ANTHROPIC_API_KEY)" ]; then put ANTHROPIC_API_KEY "$ANTHROPIC_API_KEY"; fi
@@ -258,8 +264,17 @@ PY
 fi
 
 # ---------------------------------------------------------------------------------------------------------- 4. start
-say "Building the images (the first time takes several minutes)"
-docker compose build -q || die "an image did not build (see above)"
+if [ "$(get LAB_IMAGE_REGISTRY)" = localhost/lab ]; then
+  say "Building the images (the first time takes several minutes)"
+  docker compose build -q || die "an image did not build (see above)"
+else
+  say "Downloading the images"
+  # Only the lab's own: a third-party image changes when its tag here does, or when you run docker compose pull.
+  mapfile -t own < <(docker compose config --services | grep -xE 'dashboard|labxdr|admin|cve-intel|mcp|cardinal|homepage|hermes-omni-egress')
+  docker compose pull -q "${own[@]}" || die "an image could not be downloaded (see above). On a processor without a published
+         image, or without access to ghcr.io: clone the repository and run ./install.sh --build"
+  if has t3code; then note "building T3 Code (it is not published)"; docker compose build -q t3code || die "T3 Code did not build (see above)"; fi
+fi
 
 if has gateway; then
   say "Setting up the AI gateway"

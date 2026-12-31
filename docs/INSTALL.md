@@ -7,7 +7,7 @@
 | Server | Linux, x86-64 or ARM64. ARM64 is untested |
 | Memory | 4 GB, 8 GB with AI. The model itself runs elsewhere or needs its own |
 | Disk | 15 GB free, more for backups |
-| Software | Docker Engine with the compose plugin, Python 3.8+, `curl`, `git` |
+| Software | Docker Engine with the compose plugin, Python 3.8+, `curl`; `git` to build from source |
 | Your user | may use Docker (`docker info` works without `sudo`) |
 | Free ports | 8090, 8787, 3000; 8110 with backups; 20128 with AI; 8091 with the start page; on 127.0.0.1: 9090, 3100, and 9093 with alerts |
 | Clients | Linux with systemd, Proxmox, or Windows 10/11 |
@@ -20,12 +20,24 @@ Install Docker with [its own instructions](https://docs.docker.com/engine/instal
 ## Install
 
 ```bash
-git clone https://github.com/omtoi101/homelab-xdr-kardinal
-cd homelab-xdr-kardinal
-./install.sh
+curl -fsSL https://github.com/omtoi101/homelab-xdr-kardinal/releases/download/v0.1.0-beta.1/get.sh | bash
 ```
 
-Without questions, for example with everything on:
+`get.sh` downloads the release, checks its SHA-256 and unpacks it into `./homelab-xdr-kardinal` (`LAB_DIR` picks another
+place). Then it runs `./install.sh`, which downloads the ready-made images. By hand: take the `.tar.gz` and `SHA256SUMS` from the
+[releases page](https://github.com/omtoi101/homelab-xdr-kardinal/releases), run `sha256sum -c --ignore-missing SHA256SUMS`, unpack, run
+`./install.sh`.
+
+**From source.** This builds every image on your server, which takes several minutes and is the way for ARM64 when a release
+has no image for it:
+
+```bash
+git clone https://github.com/omtoi101/homelab-xdr-kardinal
+cd homelab-xdr-kardinal
+./install.sh --build
+```
+
+Without questions, for example with everything on (in the unpacked directory):
 
 ```bash
 read -rs LAB_LLM_KEY && export LAB_LLM_KEY      # only if your model server wants a key
@@ -111,16 +123,26 @@ they really run.
 1. On the server, in `deploy/`: `docker compose exec -T labxdr lab-xdr enroll desktop > desktop.json`. This file holds the
    host's key: copy it over safely, then delete it here.
 2. On the Windows machine install Python 3.8+ from [python.org](https://www.python.org/downloads/windows/) (not the Store),
-   and get this repository.
-3. In an **elevated** PowerShell, in the repository:
+   and unpack the release there (or clone the repository).
+3. In an **elevated** PowerShell, in that directory:
    `powershell -ExecutionPolicy Bypass -File svc\xdr\deploy\install-agent.ps1 -Config C:\path\desktop.json`
 
 ## Update
 
+In `deploy/`:
+
 ```bash
-git pull
-./install.sh
+docker compose pull && docker compose up -d
 ```
+
+That fetches the newest beta of the lab's images, and newer builds of any third-party image whose tag moves (OmniRoute, unless you
+set `OMNIROUTE_TAG`). To stay on one release, set `LAB_IMAGE_TAG`, for example to `v0.1.0-beta.1`, in `deploy/.env`.
+
+The compose file and the configuration come with the download, not the images. When a release's notes say they changed, run
+that release's `get.sh` line again from the same place. It keeps your settings, passwords and data; a file in
+`deploy/config/` that you changed stays, with the new one beside it as `.new`.
+
+Built from source: `git pull && ./install.sh`. It remembers `--build`.
 
 Linux agents then update themselves. Back up first: this is a beta. On Windows, run its installer again.
 
@@ -142,6 +164,7 @@ On a Linux client: `sudo systemctl disable --now labagent`, then delete `/opt/la
 | *this user cannot use Docker* | start Docker, join the `docker` group, log out and in |
 | *port ... is in use* | set the `LAB_PORT_...` it names to a free number in `deploy/.env`, run `./install.sh` again |
 | *a compose project called 'lab' already runs* | another copy is on this machine: use that one, or do what the message says |
+| *an image could not be downloaded* | no internet, a full disk, or no image for this processor: then build from source |
 | *an image did not build* | usually no internet or a full disk. Run `docker compose build` in `deploy/` to see it all |
 | *not healthy after 4 minutes* | `docker compose ps`, then `docker compose logs NAME`, in `deploy/` |
 | *the model server did not name a model* | check its address and key, or name one with `--model` |

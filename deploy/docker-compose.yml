@@ -27,6 +27,8 @@
 # Everything publishes on ${LAB_BIND} (your LAN/WireGuard IP), never 0.0.0.0. Third-party images are pinned to a version,
 # except OmniRoute, which follows svc/gateway in tracking `latest`: it is pulled once and changes only when you run
 # `docker compose --profile gateway pull` (set OMNIROUTE_TAG to pin it). Bump images deliberately.
+# The lab's own images are published (scripts/release.sh): `docker compose pull && docker compose up -d` updates them.
+# LAB_IMAGE_TAG pins a release; `../install.sh --build` builds them from this checkout instead. lab-t3code is always built.
 name: lab
 
 x-logging: &logging
@@ -37,7 +39,7 @@ services:
   # ---- the single front door -------------------------------------------------------------------------------------
   dashboard:
     build: {context: ../svc/dashboard}
-    image: lab-dashboard:${LAB_IMAGE_TAG:-1.0}
+    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/homelab-xdr-kardinal}/lab-dashboard:${LAB_IMAGE_TAG:-beta}
     restart: unless-stopped
     init: true                                         # signals reach python (not PID 1): stop/restart are immediate
     environment:
@@ -79,7 +81,7 @@ services:
   # ---- XDR controller --------------------------------------------------------------------------------------------
   labxdr:
     build: {context: .., dockerfile: svc/xdr/Dockerfile}
-    image: labxdr:${LAB_IMAGE_TAG:-1.0}
+    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/homelab-xdr-kardinal}/labxdr:${LAB_IMAGE_TAG:-beta}
     restart: unless-stopped
     init: true                                         # SIGTERM reaches `lab-xdr serve`, which flushes state and exits
     stop_grace_period: 30s                             # room for a cycle in progress to finish
@@ -200,7 +202,7 @@ services:
 
   admin:
     build: {context: ../svc/admin}
-    image: lab-admin:${LAB_IMAGE_TAG:-1.0}
+    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/homelab-xdr-kardinal}/lab-admin:${LAB_IMAGE_TAG:-beta}
     restart: unless-stopped
     profiles: [admin, full]
     init: true
@@ -276,7 +278,7 @@ services:
   # ---- optional: CVE intelligence platform (profile: cve) --------------------------------------------------------
   cve-intel:
     build: {context: ../svc/cve-intel, dockerfile: Dockerfile}
-    image: cve-intel:${LAB_CVE_IMAGE_TAG:-1.0.0}
+    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/homelab-xdr-kardinal}/cve-intel:${LAB_CVE_IMAGE_TAG:-${LAB_IMAGE_TAG:-beta}}
     restart: unless-stopped
     profiles: [cve, full]
     init: true
@@ -427,7 +429,7 @@ services:
   # web search/extract: public internet on ports 80/443 only (svc/hermes-omni/egress/squid.conf)
   hermes-omni-egress:
     build: {context: ../svc/hermes-omni/egress}
-    image: hermes-omni-egress:${LAB_IMAGE_TAG:-1.0}
+    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/homelab-xdr-kardinal}/hermes-omni-egress:${LAB_IMAGE_TAG:-beta}
     restart: unless-stopped
     profiles: [hermes-omni]
     networks: [hermes-omni, default]
@@ -441,7 +443,7 @@ services:
 
   # the only LAN destination: OmniRoute (fixed target, one port). Same image as hermes-omni-egress.
   hermes-omni-relay:
-    image: hermes-omni-egress:${LAB_IMAGE_TAG:-1.0}
+    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/homelab-xdr-kardinal}/hermes-omni-egress:${LAB_IMAGE_TAG:-beta}
     pull_policy: never
     restart: unless-stopped
     profiles: [hermes-omni]
@@ -462,7 +464,7 @@ services:
   # by the brain, budgeted). No Docker access, no labxdr ops, no decisions. svc/mcp/README.md.
   mcp:
     build: {context: ../svc/mcp}
-    image: lab-mcp:${LAB_IMAGE_TAG:-1.0}
+    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/homelab-xdr-kardinal}/lab-mcp:${LAB_IMAGE_TAG:-beta}
     restart: unless-stopped
     profiles: [mcp, full]
     init: true
@@ -496,7 +498,7 @@ services:
   # through labxdr's notify-only relay. svc/cardinal/README.md.
   cardinal:
     build: {context: ../svc/cardinal}
-    image: lab-cardinal:${LAB_IMAGE_TAG:-1.0}
+    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/homelab-xdr-kardinal}/lab-cardinal:${LAB_IMAGE_TAG:-beta}
     restart: unless-stopped
     profiles: [cardinal, full]
     init: true
@@ -534,6 +536,7 @@ services:
   t3code:
     build: {context: ../svc/t3code}
     image: lab-t3code:${LAB_IMAGE_TAG:-1.0}
+    pull_policy: never      # not published (it holds Claude Code, which is not ours to pass on): built here
     hostname: t3code                                     # T3's "Open in VS Code" links name it: t3@t3code.local (lab-t3code ssh)
     restart: unless-stopped
     profiles: [t3code, full]
@@ -676,7 +679,7 @@ services:
   # port sees names, addresses and up/down states. It holds one secret, labxdr's read token, and never hands it on.
   homepage:
     build: {context: ../svc/homepage}
-    image: lab-homepage:${LAB_IMAGE_TAG:-1.0}
+    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/homelab-xdr-kardinal}/lab-homepage:${LAB_IMAGE_TAG:-beta}
     restart: unless-stopped
     profiles: [home, full]
     init: true

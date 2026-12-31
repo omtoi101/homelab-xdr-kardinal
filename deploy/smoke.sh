@@ -3,7 +3,7 @@
 #   cd deploy && ./smoke.sh             # core (labxdr, prometheus, grafana, loki, the internal dashboard) + the console
 #   cd deploy && ./smoke.sh --full      # every profile too (cve-intel, alertmanager, omniroute + redis)
 #   cd deploy && ./smoke.sh -k          # leave the copy running afterwards (it prints how to remove it)
-#   SMOKE_BUILD=0 ./smoke.sh            # do not build: run the images already built for the real stack
+#   SMOKE_BUILD=0 ./smoke.sh            # do not build: run the published images (LAB_IMAGE_TAG=v... picks a release)
 # Safe on a host that runs the real stack: it never uses the real project, .env, secrets/, volumes or image tags.
 # The copy is compose project `lab-smoke`, with its own env file and secrets in a temp dir, images tagged `smoke`,
 # every port shifted by +20000 on 127.0.0.1, and a teardown (EXIT trap) that removes only that project and that dir.
@@ -36,7 +36,7 @@ trap cleanup EXIT
 # The copy's own environment: loopback, shifted ports, its own secrets dir and image tags.
 off=20000
 {
-  sed -e '/^LAB_BIND=/d' -e '/^LAB_INTERNAL_BIND=/d' -e '/^GRAFANA_ADMIN_PASSWORD=/d' -e '/^LAB_PORT_/d' -e '/^LAB_SECRETS_DIR=/d' -e '/^LAB_IMAGE_TAG=/d' \
+  sed -e '/^LAB_BIND=/d' -e '/^LAB_INTERNAL_BIND=/d' -e '/^GRAFANA_ADMIN_PASSWORD=/d' -e '/^LAB_PORT_/d' -e '/^LAB_SECRETS_DIR=/d' -e '/^LAB_IMAGE_TAG=/d' -e '/^LAB_IMAGE_REGISTRY=/d' \
       -e '/^LAB_CVE_IMAGE_TAG=/d' -e '/^LAB_SPOOL_DIR=/d' -e '/^LAB_HOST_SPOOL_DIR=/d' -e '/^LABXDR_CONFIG_FILE=/d' -e '/^LAB_DASHBOARD_CONFIG_FILE=/d' \
       -e '/^LAB_ADMIN_CONFIG_FILE=/d' .env.example
   echo "LAB_BIND=127.0.0.1"
@@ -47,7 +47,8 @@ off=20000
             OMNIROUTE=20128 BACKUP=8110 T3CODE=8097 T3CODE_SSH=2222 FORGEJO=3001 T3_HERMES=9119 HOME=8091; do
     echo "LAB_PORT_${kv%%=*}=$(( ${kv#*=} + off ))"
   done
-  if [ "${SMOKE_BUILD:-1}" != 0 ]; then echo "LAB_IMAGE_TAG=smoke"; echo "LAB_CVE_IMAGE_TAG=smoke"; fi
+  if [ "${SMOKE_BUILD:-1}" != 0 ]; then echo "LAB_IMAGE_REGISTRY=localhost/lab"; echo "LAB_IMAGE_TAG=smoke"; echo "LAB_CVE_IMAGE_TAG=smoke"
+  else echo "LAB_IMAGE_REGISTRY=${LAB_IMAGE_REGISTRY:-}"; echo "LAB_IMAGE_TAG=${LAB_IMAGE_TAG:-}"; fi
   echo "T3CODE_FORGEJO_URL=http://forgejo:3000"   # LAB_BIND is loopback here: inside t3code that is t3code itself
 } > "$env_file"
 chmod 600 "$env_file"
