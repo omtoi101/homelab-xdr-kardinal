@@ -106,7 +106,7 @@ def git_files(*args):
 
 class Layout(unittest.TestCase):
     def test_every_service_present(self):
-        for s in ("xdr/audit", "tldr", "gateway", "cve-intel", "backup", "backup/claude", "dashboard", "xdr", "admin", "hermes-omni", "mcp", "cardinal", "t3code"):
+        for s in ("xdr/audit", "tldr", "gateway", "cve-intel", "backup", "backup/claude", "dashboard", "xdr", "admin", "hermes-omni", "mcp", "cardinal", "t3code", "homepage"):
             self.assertTrue((SVC / s).is_dir(), f"svc/{s} missing")
 
     def test_no_stray_top_level_service_dirs(self):

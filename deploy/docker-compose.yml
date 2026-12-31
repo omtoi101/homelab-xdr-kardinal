@@ -17,6 +17,7 @@
 #   docker compose --profile t3code --profile t3-sandbox up -d # ...with per-session Docker sandboxes (opt-in, privileged)
 #   docker compose --profile t3code --profile t3-hermes up -d  # ...with a Hermes coding agent T3 drives (opt-in)
 #   docker compose --profile git up -d                         # + Forgejo, the lab's own git server (svc/forgejo; in full)
+#   docker compose --profile home up -d                        # + the start page: every service in the lab (svc/homepage; in full)
 #
 # Alerts: Alertmanager -> labxdr's notify-only relay -> the same Discord/Slack bot that asks for approvals.
 #
@@ -238,6 +239,7 @@ services:
       LAB_URL_GRAFANA: ${LAB_GRAFANA_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_GRAFANA:-3000}}
       LAB_URL_T3CODE: ${T3CODE_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_T3CODE:-8097}}
       LAB_URL_T3_HERMES: ${LAB_T3_HERMES_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_T3_HERMES:-9119}}
+      LAB_URL_HOME: ${LAB_HOME_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_HOME:-8091}}
       LAB_URL_FORGEJO: ${LAB_FORGEJO_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_FORGEJO:-3001}}
       # the client address of a request Caddy forwards (its X-Forwarded-For), for sign-in lockouts and the audit log
       LAB_ADMIN_TRUSTED_PROXY: caddy
@@ -668,6 +670,45 @@ services:
     mem_limit: ${T3_HERMES_MEM_LIMIT:-4g}
     logging: *logging
 
+  # ---- optional: the start page (profile: home, and full) ----------------------------------------------------------
+  # One page with every service in the lab: this stack's own, what the agents' audits say each host serves, your own
+  # additions, and (only with LAB_HOME_SCAN) what a scan of your network finds. It has no login: anyone who can open the
+  # port sees names, addresses and up/down states. It holds one secret, labxdr's read token, and never hands it on.
+  homepage:
+    build: {context: ../svc/homepage}
+    image: lab-homepage:${LAB_IMAGE_TAG:-1.0}
+    restart: unless-stopped
+    profiles: [home, full]
+    init: true
+    environment:
+      LAB_XDR_URL: http://labxdr:8787
+      LABXDR_READ_TOKEN: ${LABXDR_READ_TOKEN:?run ./gen-secrets.sh first}
+      LAB_PROMETHEUS_URL: http://prometheus:9090
+      LAB_HOME_SCAN: ${LAB_HOME_SCAN:-}
+      # names it answers to besides addresses and local ones (*.lan, *.local, *.home.arpa...)
+      LAB_HOME_PUBLIC_URL: ${LAB_HOME_PUBLIC_URL:-}
+      LAB_TLS_DOMAIN: ${LAB_TLS_DOMAIN:-}
+      LAB_BIND: ${LAB_BIND:-127.0.0.1}
+      # this stack's ports: its pages are listed by name below, so an agent on this machine does not add them again
+      LAB_OWN_PORTS: "${LAB_PORT_ADMIN:-8090} ${LAB_PORT_HOME:-8091} ${LAB_PORT_XDR:-8787} ${LAB_PORT_GRAFANA:-3000} ${LAB_PORT_PROMETHEUS:-9090} ${LAB_PORT_LOKI:-3100} ${LAB_PORT_ALERTMANAGER:-9093} ${LAB_PORT_OMNIROUTE:-20128} ${LAB_PORT_BACKUP:-8110} ${LAB_PORT_MCP:-8095} ${LAB_PORT_T3CODE:-8097} ${LAB_PORT_T3_HERMES:-9119} ${LAB_PORT_FORGEJO:-3001} ${LAB_PORT_XDR_TLS:-18787} ${LAB_PORT_BACKUP_TLS:-18110} ${LAB_PORT_MCP_TLS:-18095} ${LAB_PORT_OMNIROUTE_TLS:-30128}"
+      LAB_URL_CONSOLE: ${LAB_CONSOLE_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_ADMIN:-8090}}
+      LAB_URL_GRAFANA: ${LAB_GRAFANA_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_GRAFANA:-3000}}
+      LAB_URL_OMNIROUTE: ${LAB_OMNIROUTE_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_OMNIROUTE_WEB_PORT:-${LAB_PORT_OMNIROUTE:-20128}}}
+      LAB_URL_FORGEJO: ${LAB_FORGEJO_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_FORGEJO:-3001}}
+      LAB_URL_T3CODE: ${T3CODE_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_T3CODE:-8097}}
+      LAB_URL_T3_HERMES: ${LAB_T3_HERMES_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_T3_HERMES:-9119}}
+    volumes:
+      - ${LAB_HOME_CONFIG_FILE:-./config/homepage.config.json}:/etc/lab-homepage/config.json:ro
+      - lab-homepage:/var/lib/lab-homepage             # what it found, so a restart remembers what is missing
+    ports: ["${LAB_UI_BIND:-${LAB_BIND:-127.0.0.1}}:${LAB_PORT_HOME:-8091}:8091"]
+    depends_on: [labxdr]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 256
+    mem_limit: 128m
+    logging: *logging
+
   # ---- optional: Forgejo, the lab's own git server (profile: git, and full) -------------------------------------------
   # Forgejo (GPL, https://forgejo.org), long-term-support line, rootless, SQLite. Your admin account and T3 Code's bot
   # (`t3code`, in the `lab` organisation's `agents` team) are made by svc/forgejo/lab-forgejo from their secret files;
@@ -743,7 +784,7 @@ services:
         # Caddyfile takes them as text)
         for kv in $$LAB_TLS_NAMES; do
           k=$${kv%%=*}; v=$$(printf %s "$${kv#*=}" | tr , ' ')
-          case "$$k" in lab|grafana|t3code|hermes|git|labxdr|backup|mcp|omniroute|wazuh|jellyfin) ;;
+          case "$$k" in lab|home|grafana|t3code|hermes|git|labxdr|backup|mcp|omniroute|wazuh|jellyfin) ;;
             *) echo "LAB_TLS_NAMES: unknown site '$$k'" >&2; exit 2;; esac
           for n in $$v; do printf %s "$$n" | grep -Eqx '[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?' ||
             { echo "LAB_TLS_NAMES: not a host name: '$$n'" >&2; exit 2; }; done
@@ -769,6 +810,7 @@ services:
       - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_HTTP:-80}:80"            # http: the CA certificate, else a redirect to https
       - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_HTTPS:-443}:443"         # the console
       - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_ADMIN:-8090}:8090"       # the console, at its usual port
+      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_HOME:-8091}:8091"       # the start page
       - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_GRAFANA:-3000}:3000"
       - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_T3CODE:-8097}:8097"
       - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_T3_HERMES:-9119}:9119"
@@ -822,4 +864,5 @@ volumes:
   lab-t3-sandbox-certs:  # the sandbox daemon's TLS certificates
   lab-t3-sandbox-docker: # the sandbox daemon's images and containers
   lab-t3-hermes:         # T3 Code's Hermes coding agent: its config, profiles, memory, skills, sessions
+  lab-homepage:          # the start page: what it found
   lab-forgejo:           # Forgejo: repositories, database, app.ini

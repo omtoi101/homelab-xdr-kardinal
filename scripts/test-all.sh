@@ -16,13 +16,14 @@ declare -A CMD=(
   [cardinal]="bash svc/cardinal/tests/run_tests.sh"
   [t3code]="bash svc/t3code/tests/run_tests.sh"
   [forgejo]="bash svc/forgejo/tests/run_tests.sh"
+  [homepage]="bash svc/homepage/tests/run_tests.sh"
   [dashboard]="bash svc/dashboard/tests/run_tests.sh"
   [admin]="bash svc/admin/tests/run_tests.sh"
   [xdr]="bash svc/xdr/tests/run_tests.sh"
   [deploy]="bash deploy/tests/run_tests.sh"
   [e2e]="bash scripts/e2e.sh --stress"
 )
-order=(main tldr gateway backup cve-intel dashboard admin hermes-omni mcp cardinal t3code forgejo xdr deploy e2e)
+order=(main tldr gateway backup cve-intel dashboard admin hermes-omni mcp cardinal t3code forgejo homepage xdr deploy e2e)
 [ $# -gt 0 ] && order=("$@")
 rc=0; summary=()
 for n in "${order[@]}"; do

@@ -9,7 +9,7 @@
 | Disk | 15 GB free, more for backups |
 | Software | Docker Engine with the compose plugin, Python 3.8+, `curl`, `git` |
 | Your user | may use Docker (`docker info` works without `sudo`) |
-| Free ports | 8090, 8787, 3000; 8110 with backups; 20128 with AI; on 127.0.0.1: 9090, 3100, and 9093 with alerts |
+| Free ports | 8090, 8787, 3000; 8110 with backups; 20128 with AI; 8091 with the start page; on 127.0.0.1: 9090, 3100, and 9093 with alerts |
 | Clients | Linux with systemd, Proxmox, or Windows 10/11 |
 
 Install Docker with [its own instructions](https://docs.docker.com/engine/install/). To let your user use it:
@@ -85,6 +85,18 @@ Add it to an existing installation the same way:
 - A model on the same machine must listen on more than `127.0.0.1`: containers reach it through Docker's own network. Use a
   firewall or a key so that the rest of the LAN cannot.
 - To use several servers, or change the model later: [svc/gateway/README.md](../svc/gateway/README.md).
+
+## Start page
+
+One page with every service in your lab, each with a live up or down light:
+
+```bash
+./install.sh --with home
+```
+
+Open `http://SERVER:8091`. Services on your hosts appear by themselves after each host's first audit. It has **no login**, so
+anyone on your network can see the list. For machines without an agent, set `LAB_HOME_SCAN=192.168.1.0/24` (your network) in
+`deploy/.env` and run `./install.sh` again. Adding, renaming and hiding: [svc/homepage/README.md](../svc/homepage/README.md).
 
 ## Add your hosts
 

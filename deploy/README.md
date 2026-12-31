@@ -57,7 +57,8 @@ flowchart LR
 | `hermes-omni` + `-egress` + `-relay` | none | `hermes-omni` (not in `full`) | an AI agent that manages OmniRoute, turned on / off in the console; temporary | [`svc/hermes-omni`](../svc/hermes-omni/README.md) |
 | `omniroute` + `redis` | 20128 | `gateway` | the LLM gateway (only if it does not already run elsewhere) | [`svc/gateway`](../svc/gateway/README.md) |
 | `backup-server` | 8110 | `backup` | restic's rest-server: every host's scheduled backups (Claude Code, full home, desktop look, home sync), switched on per host in the console. One private repository per host; data on the fileserver if you like | [`svc/backup`](../svc/backup/README.md) |
-| `admin` + `docker-proxy` | 8090 | `admin` | the admin panel: change settings, restart / stop / start services, monitor every service, queue XDR work, audit log. The proxy is the only container with the Docker socket, and allows only what the panel needs | [`svc/admin`](../svc/admin/README.md) |
+| `admin` + `docker-proxy` | 8090 | `home` | the start page ([`svc/homepage`](../svc/homepage/README.md)): every service in the lab on one page, port `LAB_PORT_HOME` (8091) | nothing. It has no login: anyone who can open the port sees names, addresses and up/down states. `LAB_HOME_SCAN` also looks for services on machines without an agent |
+| `admin` | the admin panel: change settings, restart / stop / start services, monitor every service, queue XDR work, audit log. The proxy is the only container with the Docker socket, and allows only what the panel needs | [`svc/admin`](../svc/admin/README.md) |
 
 Every port is published on `LAB_BIND` only, never on `0.0.0.0`. You can change each one (see
 [Ports](#ports-and-hosts-that-already-run-things)).
@@ -373,10 +374,10 @@ It issues its own certificates from an internal CA: no public name, no Let's Enc
 | What | Address |
 |---|---|
 | the console | `https://LAB_BIND` (and `https://LAB_BIND:8090`) |
-| Grafana, T3 Code, Hermes (T3), Forgejo | their usual ports, HTTPS only: `https://LAB_BIND:3000`, `:8097`, `:9119`, `:3001` (`http://` on the same port redirects) |
+| Grafana, the start page, T3 Code, Hermes (T3), Forgejo | their usual ports, HTTPS only: `https://LAB_BIND:3000`, `:8091`, `:8097`, `:9119`, `:3001` (`http://` on the same port redirects) |
 | Wazuh's dashboard (with `docker-compose.wazuh.yml`) | `https://LAB_BIND:5601`, its own certificate checked against Wazuh's root CA. Bind wazuh-docker's dashboard to `127.0.0.1:5601` |
 | labxdr, the backup server, MCP, OmniRoute | an HTTPS twin at port + 10000: `:18787`, `:18110`, `:18095`, `:30128`. The plain-HTTP port stays for the clients already using it (agents, restic, MCP clients, OmniRoute callers); move a client to its twin once its host trusts the CA |
-| names, optional | with `LAB_TLS_DOMAIN=DOMAIN`: `lab.`, `grafana.`, `git.`, `t3code.`, `hermes.`, `omniroute.`, `labxdr.`, `mcp.`, `backup.`, `wazuh.` under it, on 443, once your DNS (router, Pi-hole, or `/etc/hosts`) points them at `LAB_BIND`. More sites: `caddy/sites.d/*.caddy` (not in git). Any other names per site: `LAB_TLS_NAMES` (`grafana=grafana.home.lan git=git.home.lan ...`) |
+| names, optional | with `LAB_TLS_DOMAIN=DOMAIN`: `lab.`, `home.`, `grafana.`, `git.`, `t3code.`, `hermes.`, `omniroute.`, `labxdr.`, `mcp.`, `backup.`, `wazuh.` under it, on 443, once your DNS (router, Pi-hole, or `/etc/hosts`) points them at `LAB_BIND`. More sites: `caddy/sites.d/*.caddy` (not in git). Any other names per site: `LAB_TLS_NAMES` (`grafana=grafana.home.lan git=git.home.lan ...`) |
 | another proxy in front | `LAB_TRUSTED_PROXIES` (its address) so the console still sees each client's own address; `LAB_CONSOLE_PUBLIC_URL`, `LAB_GRAFANA_PUBLIC_URL`, `LAB_FORGEJO_PUBLIC_URL`, `T3CODE_PUBLIC_URL`, `LAB_T3_HERMES_PUBLIC_URL`, `LAB_OMNIROUTE_PUBLIC_URL` for the URLs they hand out and the console's and dashboard's links (T3 and Hermes keep reaching Forgejo directly: git rewrites its public URL to `LAB_BIND`) |
 
 For example, behind another Caddy that forwards your own names here:

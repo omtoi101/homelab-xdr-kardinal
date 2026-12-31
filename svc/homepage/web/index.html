@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Home</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preload" href="fonts/schibsted-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<a class="skip" href="#sections">Skip to services</a>
+
+<header class="top">
+  <a class="brand" id="brand" href="/">Home</a>
+  <form class="search" id="search" role="search" autocomplete="off">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+    <input id="q" type="text" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list"
+      aria-label="Find an app or search the web" placeholder="Find an app or search the web" spellcheck="false" enterkeyhint="go">
+    <kbd aria-hidden="true">/</kbd>
+    <div class="results" id="results" role="listbox" aria-label="Results" hidden></div>
+  </form>
+  <time class="clock" id="clock"></time>
+  <button class="button" id="customize" type="button" aria-expanded="false" aria-controls="panel">Customize</button>
+</header>
+
+<main>
+  <section class="overview" aria-label="Overview">
+    <div class="verdict">
+      <h1 id="headline" aria-live="polite">Checking your services</h1>
+      <p><span id="note"></span> <span id="checked"></span> <button class="link" id="refresh" type="button">Check now</button></p>
+    </div>
+    <div class="switch" id="switch" aria-hidden="true"></div>
+    <section class="machine" id="machine" aria-label="Machines" hidden></section>
+  </section>
+
+  <p class="alert" id="alert" role="alert" hidden></p>
+  <div class="arranging" id="arranging" hidden>
+    <p>Drag tiles to reorder them, or use the arrows. Changes are saved in this browser.</p>
+    <button class="button primary" id="done" type="button">Done arranging</button>
+  </div>
+  <div id="sections" tabindex="-1"></div>
+  <noscript><p class="alert">This page needs JavaScript to load your services.</p></noscript>
+</main>
+
+<dialog class="panel" id="panel" aria-labelledby="panel-title">
+  <form id="settings">
+    <header>
+      <h2 id="panel-title">Customize</h2>
+      <button class="button" type="button" data-close>Close</button>
+    </header>
+
+    <fieldset>
+      <legend>Appearance</legend>
+      <div class="field"><span id="l-theme">Theme</span>
+        <div class="choice" role="radiogroup" aria-labelledby="l-theme">
+          <label><input type="radio" name="theme" value="system"><span>System</span></label>
+          <label><input type="radio" name="theme" value="light"><span>Light</span></label>
+          <label><input type="radio" name="theme" value="dark"><span>Dark</span></label>
+        </div>
+      </div>
+      <div class="field"><span id="l-accent">Cable colour</span>
+        <div class="cables" id="cables" role="radiogroup" aria-labelledby="l-accent"></div>
+      </div>
+      <div class="field"><span id="l-density">Tile size</span>
+        <div class="choice" role="radiogroup" aria-labelledby="l-density">
+          <label><input type="radio" name="density" value="comfortable"><span>Comfortable</span></label>
+          <label><input type="radio" name="density" value="compact"><span>Compact</span></label>
+        </div>
+      </div>
+      <div class="field"><span id="l-clock">Clock</span>
+        <div class="choice" role="radiogroup" aria-labelledby="l-clock">
+          <label><input type="radio" name="clock" value="auto"><span>Auto</span></label>
+          <label><input type="radio" name="clock" value="12"><span>12-hour</span></label>
+          <label><input type="radio" name="clock" value="24"><span>24-hour</span></label>
+        </div>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Show on the page</legend>
+      <label class="check"><input type="checkbox" name="panel"><span>Patch panel</span></label>
+      <label class="check"><input type="checkbox" name="machine"><span>Machines: load, memory, disk and more</span></label>
+      <label class="check"><input type="checkbox" name="descriptions"><span>App descriptions</span></label>
+      <label class="check"><input type="checkbox" name="latency"><span>Response times</span></label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Services</legend>
+      <button class="button" type="button" id="arrange">Arrange, pin or hide</button>
+      <label class="field"><span>Check services</span>
+        <select name="interval">
+          <option value="30">Every 30 seconds</option>
+          <option value="60">Every minute</option>
+          <option value="300">Every 5 minutes</option>
+          <option value="0">Only when I ask</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" name="newTab"><span>Open links in a new tab</span></label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Search</legend>
+      <label class="field"><span>Search with</span>
+        <select name="engine">
+          <option value="default" id="engine-default">DuckDuckGo</option>
+          <option value="duckduckgo">DuckDuckGo</option>
+          <option value="google">Google</option>
+          <option value="custom">Another engine</option>
+        </select>
+      </label>
+      <label class="field stack" id="engine-url" hidden><span>Search address, with %s where the words go</span>
+        <input type="text" name="engineUrl" inputmode="url" placeholder="https://example.com/?q=%s" spellcheck="false">
+      </label>
+    </fieldset>
+  </form>
+
+  <form class="block" id="add-link" novalidate>
+    <h3>My links</h3>
+    <ul id="links"></ul>
+    <label class="field stack"><span>Name</span><input type="text" name="name" maxlength="60" autocomplete="off"></label>
+    <label class="field stack"><span>Address</span><input type="text" name="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="router.home.lan"></label>
+    <p class="error" id="link-error" role="alert" hidden></p>
+    <button class="button">Add link</button>
+  </form>
+
+  <div class="block">
+    <h3>Your setup</h3>
+    <p>Saved in this browser only. Export it to use the same setup on another device, or as every browser’s starting setup (the settings file’s <code>setup</code>).</p>
+    <div class="row">
+      <button class="button" type="button" id="export">Export</button>
+      <button class="button" type="button" id="import">Import</button>
+      <button class="button danger" type="button" id="reset">Reset</button>
+      <input type="file" id="import-file" accept="application/json,.json" hidden>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="details" id="details" aria-labelledby="details-title"></dialog>
+<div class="toast" id="toast" role="status"></div>
+</body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "_comment": "The start page's settings (svc/homepage/README.md lists them all). Copy this file to homepage.local.json, set LAB_HOME_CONFIG_FILE=./config/homepage.local.json in .env, and edit the copy: it is not in git.",
+
+  "title": "Home",
+  "group_by": "kind",
+  "services": [],
+  "change": {},
+  "hide": []
+}

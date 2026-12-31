@@ -1062,11 +1062,16 @@ printf '\n_Report size: %s (~%s tokens). Redactions applied: %s._\n' "$(human "$
 redact < "$FIND" | sort -u > "$WORK/find.red"
 printf 'host\t%s\nrole\t%s\nos\t%s\nkernel\t%s\ncpu\t%s x%s\nmemory\t%s\nips\t%s\ngpu\t%s\ndocker\t%s\nllama\t%s\nenvironments\t%s\n' \
   "$HOST" "$ROLE" "$OS_PRETTY" "$KERNEL" "$CPU_MODEL" "$CORES" "$MEM_H" "$IPS" "$GPU_SUM" "$DOCKER_SUM" "$LLAMA_SUM" "${ENV_SUM:-}" > "$WORK/facts.tsv"
+# which container publishes each port (docker ps only names the published ones): a listener's own process is just docker-proxy
+: > "$WORK/ports.tsv"
+case "${DK_MODE:-none}" in none|denied|down) ;; *) dk ps --format '{{.Names}}\t{{.Image}}\t{{.Ports}}' > "$WORK/ports.tsv" 2>/dev/null || : ;; esac
 perl -MJSON::PP -MDigest::MD5=md5_hex -e '
-  my ($ff,$fa,$ver,$when,$priv,$swf,$lsf)=@ARGV; my %f; my @ls; if ($lsf && open(L,"<",$lsf)) { while(<L>){chomp; my($pr,$po,$sc,$pc)=split /\t/,$_,4; next unless defined $po && $po =~ /^\d+$/ && $po > 0 && $pr =~ /^(tcp|udp)$/; push @ls,{proto=>$pr,port=>$po+0,scope=>$sc,process=>($pc//"")}} } my @sw; if (open(S,"<",$swf)) { while(<S>){chomp; my($k,$n,$v,$src)=split /\t/,$_,4; push @sw,{kind=>$k,name=>$n,version=>($v//""),source=>($src//"")}} } open(F,"<",$fa); while(<F>){chomp; my($k,$v)=split /\t/,$_,2; $f{$k}=$v}
+  my ($ff,$fa,$ver,$when,$priv,$swf,$lsf,$ptf)=@ARGV; my %f; my @ls;
+  my %ct; if ($ptf && open(P,"<",$ptf)) { while(<P>){chomp; my($n,$i,$ps)=split /\t/,$_,3; next unless defined $ps; while ($ps =~ /:(\d+)(?:-(\d+))?->[\d-]+\/(tcp|udp)/g) { my($a,$b,$pr)=($1,$2||$1,$3); next if $b-$a>1000; $ct{"$pr/$_"} //= [$n,$i] for $a..$b } } }
+  if ($lsf && open(L,"<",$lsf)) { while(<L>){chomp; my($pr,$po,$sc,$pc)=split /\t/,$_,4; next unless defined $po && $po =~ /^\d+$/ && $po > 0 && $pr =~ /^(tcp|udp)$/; my $l={proto=>$pr,port=>$po+0,scope=>$sc,process=>($pc//"")}; if (my $c=$ct{"$pr/$po"}) { @$l{"container","image"}=@$c if ($pc//"") =~ /^(docker-pr|docker-proxy|rootlessk|rootlesskit|conmon|rootlessport|$)/ } push @ls,$l} } my @sw; if (open(S,"<",$swf)) { while(<S>){chomp; my($k,$n,$v,$src)=split /\t/,$_,4; push @sw,{kind=>$k,name=>$n,version=>($v//""),source=>($src//"")}} } open(F,"<",$fa); while(<F>){chomp; my($k,$v)=split /\t/,$_,2; $f{$k}=$v}
   my @fl; open(G,"<",$ff); while(<G>){chomp; my($s,$a,$t,$x)=split /\t/,$_,4; push @fl,{id=>substr(md5_hex("$f{host}|$a|$t"),0,12),severity=>$s,area=>$a,text=>$t,fix=>($x//"")}}
   print JSON::PP->new->canonical->pretty->encode({schema=>"lab.audit/1",tool=>"lab-audit $ver",collected_at=>$when,privilege=>$priv,host=>$f{host},facts=>\%f,software=>\@sw,listeners=>\@ls,findings=>\@fl});
-' "$WORK/find.red" "$WORK/facts.tsv" "$VERSION" "$(date -u +%FT%TZ)" "$PRIV_NOTE" "$WORK/software.tsv" "$WORK/listen.tsv" | redact > "$JSON"; chmod 600 "$JSON"
+' "$WORK/find.red" "$WORK/facts.tsv" "$VERSION" "$(date -u +%FT%TZ)" "$PRIV_NOTE" "$WORK/software.tsv" "$WORK/listen.tsv" "$WORK/ports.tsv" | redact > "$JSON"; chmod 600 "$JSON"
 H=$(grep -c $'^| HIGH' "$REPORT"); M=$(grep -c $'^| MED' "$REPORT")
 echo >&2
 echo "[lab-audit] done in $(( $(date +%s) - START ))s: $H HIGH, $M MED findings. ~$(( BYTES / 4 )) tokens." >&2

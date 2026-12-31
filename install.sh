@@ -3,12 +3,12 @@
 #
 #   ./install.sh                                    ask a few questions, then install
 #   ./install.sh --yes                              no questions: this host's LAN address, the default parts
-#   ./install.sh --yes --bind 192.168.1.10 --with cve,backup,alerts,ai --llm http://192.168.1.20:8080/v1
+#   ./install.sh --yes --bind 192.168.1.10 --with cve,backup,alerts,home,ai --llm http://192.168.1.20:8080/v1
 #   ./install.sh --passwords                        show every address, user name and password again
 #   ./install.sh --check                            only check that this machine can run it
 #
 #   --bind IP      the address of this server the services listen on (LAN or VPN; 127.0.0.1 = this machine only)
-#   --with LIST    comma-separated parts: cve, backup, alerts, ai (default: cve,backup,alerts, and ai when a model is given)
+#   --with LIST    comma-separated parts: cve, backup, alerts, home, ai (default: cve,backup,alerts, and ai when a model is given)
 #   --llm URL      your OpenAI-compatible model server, up to /v1 (llama.cpp, Ollama, vLLM, ...); its key: LAB_LLM_KEY
 #   --model NAME   which of its models to use (default: the only one, or you are asked)
 #   Claude is optional: ANTHROPIC_API_KEY in the environment, or type it when asked. Keys are never options: other users
@@ -70,6 +70,7 @@ ask_secret() {  # PROMPT -> $reply (not echoed)
   read -rsp "   $1 (Enter to skip): " reply || reply=""; echo
 }
 
+home_url() { local u b s; u=$(get LAB_HOME_PUBLIC_URL); b=$(get LAB_BIND); s=$(get LAB_SCHEME); echo "${u:-${s:-http}://${b:-127.0.0.1}:$(port HOME 8091)}"; }
 show_access() {
   local b s; b=$(get LAB_BIND); b=${b:-127.0.0.1}; s=$(get LAB_SCHEME); s=${s:-http}
   echo
@@ -77,10 +78,12 @@ show_access() {
     printf '   %-11s %-34s %-9s %s\n' Service Address User Password
     printf '   %-11s %-34s %-9s %s\n' "Console" "$s://$b:$(port ADMIN 8090)" admin "$(cat "${sec}/admin_password" 2>/dev/null || echo '(set by you; see docs/INSTALL.md)')"
     printf '   %-11s %-34s %-9s %s\n' "Grafana" "$s://$b:$(port GRAFANA 3000)" admin "$(get GRAFANA_ADMIN_PASSWORD)"
+    if has home; then printf '   %-11s %-34s %-9s %s\n' "Start page" "$(home_url)" "(none)" "(no login)"; fi
     if has gateway; then printf '   %-11s %-34s %-9s %s\n' "OmniRoute" "http://$b:$(port OMNIROUTE 20128)" "(none)" "$(cat "${sec}/omniroute_password" 2>/dev/null || echo '(not set up)')"; fi
   else
     note "Console    $s://$b:$(port ADMIN 8090)   user admin"
     note "Grafana    $s://$b:$(port GRAFANA 3000)   user admin"
+    if has home; then note "Start page $(home_url)   (no login)"; fi
     if has gateway; then note "OmniRoute  http://$b:$(port OMNIROUTE 20128)   (the AI gateway)"; fi
     note "Passwords  ./install.sh --passwords"
   fi
@@ -192,17 +195,18 @@ ai=0; [ -z "$(get LAB_LLAMA_SERVERS)$(get ANTHROPIC_API_KEY)" ] || ai=1
 
 if [ -z "$parts" ] && [ "$fresh" = 1 ]; then
   default=cve,backup,alerts; [ "$ai" = 0 ] || default=$default,ai
-  note "Parts: cve (CVE detection), backup (backup server), alerts (Alertmanager), ai (overview and proposed fixes)"
+  note "Parts: cve (CVE detection), backup (backup server), alerts (Alertmanager), ai (overview and proposed fixes),"
+  note "home (a start page with every service in the lab; it has no login, so anyone on your network can open it)"
   ask "Install" "$default"; parts=$reply
 elif [ -z "$parts" ] && [ "$ai" = 1 ] && [ "$had_ai" = 0 ]; then parts=ai; fi
 if [ -n "$parts" ]; then
   want=$(get COMPOSE_PROFILES); want=${want:-admin}
   for p in ${parts//,/ }; do
     case "$p" in
-      cve|backup|alerts|admin) add=$p ;;
+      cve|backup|alerts|home|admin) add=$p ;;
       ai) [ "$ai" = 1 ] || die "part 'ai' needs a model: --llm URL, or ANTHROPIC_API_KEY in the environment"; add="gateway cardinal" ;;
       none) add="" ;;
-      *) die "unknown part: $p (cve, backup, alerts, ai)" ;;
+      *) die "unknown part: $p (cve, backup, alerts, home, ai)" ;;
     esac
     for a in $add; do case ",$want," in *",$a,"*) ;; *) want=$want,$a ;; esac; done
   done
@@ -230,6 +234,7 @@ if [ -z "$(docker compose ps -q 2>/dev/null)" ]; then
   list="$list $internal:$(port PROMETHEUS 9090):LAB_PORT_PROMETHEUS $internal:$(port LOKI 3100):LAB_PORT_LOKI"
   if has alerts;  then list="$list $internal:$(port ALERTMANAGER 9093):LAB_PORT_ALERTMANAGER"; fi
   if has backup;  then list="$list $bind:$(port BACKUP 8110):LAB_PORT_BACKUP"; fi
+  if has home;    then list="$list $ui:$(port HOME 8091):LAB_PORT_HOME"; fi
   if has gateway; then list="$list $bind:$(port OMNIROUTE 20128):LAB_PORT_OMNIROUTE"; fi
   # shellcheck disable=SC2086  # one argument per port, split on purpose
   python3 - $list <<'PY' || die "free those ports, or set the names above to other numbers in deploy/.env, and run this again"

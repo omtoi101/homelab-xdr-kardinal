@@ -73,6 +73,7 @@ flowchart LR
 | [`svc/dashboard/`](svc/dashboard/README.md) | the console's internal read-only data source | always |
 | [`svc/cve-intel/`](svc/cve-intel/README.md) | CVE feeds, scoring and your watchlist | `cve` |
 | [`svc/backup/`](svc/backup/README.md) | scheduled backups per host, desktop sync | `backup` |
+| [`svc/homepage/`](svc/homepage/README.md) | a start page with every service in your lab, found by itself | `home` |
 | [`svc/cardinal/`](svc/cardinal/README.md) | the AI fixer: groups problems, writes the overview, proposes fixes | `ai` |
 | [`svc/gateway/`](svc/gateway/README.md) | sets up OmniRoute, the one endpoint for models | `ai` |
 | [`deploy/`](deploy/README.md) | the compose stack and all its settings (Alertmanager is `alerts`) | |

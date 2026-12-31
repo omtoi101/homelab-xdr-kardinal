@@ -20,7 +20,8 @@
     "listeners": {
       "type": "array",
       "items": {"type": "object", "required": ["proto", "port", "scope"],
-        "properties": {"proto": {"enum": ["tcp", "udp"]}, "port": {"type": "integer", "minimum": 1}, "scope": {"type": "string"}, "process": {"type": "string"}}}
+        "properties": {"proto": {"enum": ["tcp", "udp"]}, "port": {"type": "integer", "minimum": 1}, "scope": {"type": "string"}, "process": {"type": "string"},
+          "container": {"type": "string", "description": "optional: the container that publishes this port"}, "image": {"type": "string", "description": "optional: that container's image"}}}
     },
     "findings": {
       "type": "array",

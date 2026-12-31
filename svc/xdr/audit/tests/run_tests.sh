@@ -91,6 +91,7 @@ t "json: schema lab.audit/1"                   python3 -c "import json,sys; d=js
 t "json: software inventory is clean (no table junk, no tabs)" python3 -c "import json; d=json.load(open('$JS')); sw=d['software']; assert sw and all('\\t' not in (s['name']+s['version']+s['source']) for s in sw), sw; assert 'NAMES' not in [s['name'] for s in sw]"
 t "json: image refs parsed (tag, registry port, digest)" python3 -c "import json; d=json.load(open('$JS')); a={s['name']:s['version'] for s in d['software'] if s['kind']=='application'}; assert a=={'omniroute':'latest','litellm':'main-stable','open-webui':'sha256:0123456789ab'}, a"
 t "json: listeners have valid ports" python3 -c "import json; d=json.load(open('$JS')); assert d['listeners'] and all(isinstance(l['port'],int) and l['port']>=1 for l in d['listeners'])"
+t "json: a published port names its container and image, nothing else does" python3 -c "import json; d=json.load(open('$JS')); c={(l['port'],l['proto']):(l.get('container'),l.get('image')) for l in d['listeners']}; assert c[(20128,'tcp')]==('omniroute','diegosouzapw/omniroute:latest') and c[(6379,'tcp')]==('cache','redis:7') and c[(22,'tcp')]==(None,None) and c[(8080,'tcp')]==(None,None), c"
 P1="$HERE/../lab-audit.ps1"
 t "ps1: JSON written without a BOM (5.1 Set-Content adds one)" bash -c "! grep -qE 'Set-Content[^|]*\\\$js|Out-File[^|]*\\\$js' '$P1' && grep -q 'UTF8Encoding(\\\$false)' '$P1'"
 t "ps1: sidecar carries software + listeners" bash -c "grep -q 'software = @(\\\$sw); listeners = @(\\\$ls)' '$P1'"
