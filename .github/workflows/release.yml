@@ -1,0 +1,32 @@
+# A pushed version tag (v0.1.0-beta.2) becomes images on GHCR and a GitHub release with the download, SHA256SUMS and get.sh.
+name: release
+on:
+  push: {tags: ["v*"]}
+permissions: {contents: read}
+concurrency: {group: release, cancel-in-progress: false}
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions: {contents: write, packages: write}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash tests/run_tests.sh core
+      - run: bash tests/run_tests.sh deploy
+      - run: bash deploy/smoke.sh
+      - run: bash scripts/release.sh bundle "$VERSION" dist
+      - run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - run: bash scripts/release.sh images "$VERSION" --push
+        env: {PLATFORMS: "linux/amd64,linux/arm64"}
+      # last, so a release never points at images that are not there. A draft made by hand is filled in and published.
+      - name: publish the release
+        run: |
+          pre=false; case "$VERSION" in *-*) pre=true ;; esac
+          gh release view "$VERSION" >/dev/null 2>&1 || gh release create "$VERSION" --verify-tag --draft --title "$VERSION" --generate-notes
+          gh release upload "$VERSION" dist/* --clobber
+          gh release edit "$VERSION" --draft=false --prerelease="$pre"
