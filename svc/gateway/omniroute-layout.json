@@ -1,0 +1,177 @@
+{
+ "about": "The use-case combos lab-omniroute.py creates in OmniRoute when missing. \"tier:NAME\" is the first local server of that tier (LAB_LLAMA_SERVERS in deploy/.env); steps whose provider you have not connected are left out. Your own version: lab-omniroute.py --export writes omniroute-layout.local.json, which is then used instead.",
+ "combos": [
+  {
+   "name": "coding-heavy",
+   "strategy": "priority",
+   "config": {
+    "use_case": "coding"
+   },
+   "models": [
+    "tier:t2-brain",
+    "gemini/gemini-3.1-pro-preview",
+    "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+    "mistral/codestral-latest",
+    "gemini/gemini-3.8-flash",
+    "tier:t1-long",
+    "tier:t0-fast"
+   ]
+  },
+  {
+   "name": "coding-fast",
+   "strategy": "priority",
+   "config": {
+    "use_case": "simple_coding"
+   },
+   "models": [
+    "tier:t0-fast",
+    "mistral/codestral-latest",
+    "gemini/gemini-3.1-flash-lite",
+    "gemini/gemini-3.8-flash",
+    "tier:t1-long"
+   ]
+  },
+  {
+   "name": "log-parse",
+   "strategy": "priority",
+   "config": {
+    "use_case": "log_parsing"
+   },
+   "models": [
+    "tier:t0-fast",
+    "tier:t1-long",
+    "tier:t2-brain"
+   ]
+  },
+  {
+   "name": "search-web",
+   "strategy": "priority",
+   "config": {
+    "use_case": "web_search"
+   },
+   "models": [
+    "ddgw/gpt-5.6-luna",
+    "ddgw/gpt-5.4-mini",
+    "ddgw/claude-haiku-4-5",
+    "ddgw/tinfoil/gpt-oss-120b",
+    "ddgw/mistral-small-2603"
+   ]
+  },
+  {
+   "name": "fallback-all",
+   "strategy": "round-robin",
+   "config": {
+    "use_case": "general_fallback"
+   },
+   "models": [
+    "tier:t2-brain",
+    "tier:t1-long",
+    "tier:t0-fast",
+    "ddgw/gpt-5.6-luna",
+    "ddgw/gpt-5.4-mini",
+    "ddgw/claude-haiku-4-5",
+    "gemini/gemini-3.8-flash",
+    "mistral/codestral-latest",
+    "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+    "openrouter/openrouter/free"
+   ]
+  },
+  {
+   "name": "agent-brain",
+   "strategy": "priority",
+   "config": {},
+   "models": [
+    "tier:t2-brain",
+    "tier:t1-long"
+   ]
+  },
+  {
+   "name": "ddg-chat",
+   "strategy": "priority",
+   "config": {},
+   "models": [
+    "ddgw/gpt-5.6-luna",
+    "ddgw/gpt-5.4-mini",
+    "ddgw/claude-haiku-4-5",
+    "ddgw/tinfoil/gpt-oss-120b",
+    "ddgw/mistral-small-2603"
+   ]
+  },
+  {
+   "name": "coding-max",
+   "strategy": "priority",
+   "config": {
+    "use_case": "coding",
+    "note": "max coding: local brain first, then free cloud coders (FREE-PROVIDERS.md adds each verified one), the small locals, Claude Sonnet (effort <= medium) last"
+   },
+   "models": [
+    "tier:t2-brain",
+    "gemini/gemini-3.1-pro-preview",
+    "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+    "mistral/codestral-latest",
+    "gemini/gemini-3.8-flash",
+    "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "ddgw/tinfoil/gpt-oss-120b",
+    "ddgw/gpt-5.6-luna",
+    "openrouter/openrouter/free",
+    "tier:t1-long",
+    "tier:t0-fast",
+    "anthropic/claude-sonnet-5-5"
+   ]
+  },
+  {
+   "name": "coding-swarm",
+   "strategy": "round-robin",
+   "config": {},
+   "models": [
+    "gemini/gemini-3.8-flash",
+    "mistral/codestral-latest",
+    "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+    "openrouter/nvidia/nemotron-3.5-super-vl:free",
+    "gemini/gemini-3.1-flash-lite",
+    "ddgw/tinfoil/gpt-oss-120b",
+    "openrouter/openrouter/free"
+   ]
+  },
+  {
+   "name": "long-context",
+   "strategy": "priority",
+   "config": {},
+   "models": [
+    "gemini/gemini-3.1-pro-preview",
+    "gemini/gemini-3.8-flash",
+    "tier:t1-long",
+    "anthropic/claude-haiku-5-5"
+   ]
+  },
+  {
+   "name": "reasoning",
+   "strategy": "priority",
+   "config": {},
+   "models": [
+    "tier:t2-brain",
+    "gemini/gemini-3.1-pro-preview",
+    "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "ddgw/tinfoil/gpt-oss-120b",
+    "anthropic/claude-sonnet-5-5"
+   ]
+  },
+  {
+   "name": "chat-free",
+   "strategy": "priority",
+   "config": {},
+   "models": [
+    "gemini/gemini-3.8-flash",
+    "gemini/gemini-3.1-flash-lite",
+    "ddgw/gpt-5.6-luna",
+    "ddgw/gpt-5.4-mini",
+    "openrouter/openrouter/free",
+    "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "openrouter/google/gemma-4-31b-it:free"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+# Put the backup server's data on the fileserver's SMB share instead of a local volume. The Docker daemon mounts the
+# share itself, so the stack host needs no fstab entry or sudo. Enable it in .env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.cifs.yml
+#   LAB_BACKUP_CIFS_SHARE=//192.168.1.60/backups/lab     (an existing directory on the share)
+#   LAB_BACKUP_CIFS_USER=...   LAB_BACKUP_CIFS_PASSWORD=...
+# The password ends up in the volume's options, which anyone in the docker group can read (they are root-equivalent on
+# this host anyway). A volume's options are fixed when it is created: after changing them, stop the backup server,
+# `docker volume rm lab_backup-data` (the data stays on the share), and start it again.
+volumes:
+  backup-data:
+    driver: local
+    driver_opts:
+      type: cifs
+      device: "${LAB_BACKUP_CIFS_SHARE:?set LAB_BACKUP_CIFS_SHARE in .env, e.g. //192.168.1.60/backups/lab}"
+      o: "addr=${LAB_BACKUP_CIFS_ADDR:?set LAB_BACKUP_CIFS_ADDR to the file server's address},username=${LAB_BACKUP_CIFS_USER:?set LAB_BACKUP_CIFS_USER},password=${LAB_BACKUP_CIFS_PASSWORD:?set LAB_BACKUP_CIFS_PASSWORD},vers=${LAB_BACKUP_CIFS_VERS:-3.0},uid=0,gid=0,file_mode=0600,dir_mode=0700,nounix,noserverino"

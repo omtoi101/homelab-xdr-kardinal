@@ -1,0 +1,93 @@
+# Caddy: HTTPS in front of the lab stack (compose profile `https`; deploy/README.md "HTTPS").
+#
+# Certificates come from Caddy's own internal CA (no public name, no ACME, nothing leaves the LAN). Trust its root once
+# per device: http://LAB_BIND/lab-ca.crt (README: how, per OS and Firefox). Site addresses are the IP itself, so no DNS
+# is needed; browsers send no SNI for an IP, and inside the container the local address is not LAB_BIND, hence
+# default_sni.
+#
+# Web UIs keep their port numbers, now HTTPS only (plain http:// on the same port is redirected): their own containers
+# publish on LAB_UI_BIND (loopback) instead. Machine endpoints keep plain HTTP on their old port for the clients that
+# already use it (agents, restic, MCP clients, OmniRoute callers) and get an HTTPS twin at port + 10000.
+# Ports here are the container's; compose maps LAB_PORT_* on the host to them.
+# Names too, when LAB_TLS_DOMAIN is set (lab., grafana., git., t3code., hermes., omniroute.,
+# labxdr., mcp., backup.<domain> on 443) and your DNS points them at LAB_BIND; unset, they are *.invalid (never used).
+# Any other names per site: LAB_TLS_NAMES in .env (site=name[,name] ...; the wrapper in docker-compose.yml checks them
+# and sets LAB_NAMES_<SITE>). A proxy in front (another Caddy, by name): LAB_TRUSTED_PROXIES, so the console still sees
+# each client's own address.
+# More sites: deploy/caddy/sites.d/*.caddy (yours, not in git) and the Wazuh overlay's.
+{
+	admin off
+	local_certs
+	skip_install_trust
+	default_sni {$LAB_BIND}
+	auto_https disable_redirects
+	servers {
+		# no HTTP/3: compose publishes TCP only, so browsers would be told of a UDP port that never answers
+		protocols h1 h2
+		# strict: the client is the last address a trusted proxy added, never one the client wrote in the header itself
+		trusted_proxies static {$LAB_TRUSTED_PROXIES:127.0.0.1/32}
+		trusted_proxies_strict
+		listener_wrappers {
+			http_redirect
+			tls
+		}
+	}
+	servers :80 {
+		protocols h1
+	}
+}
+
+# the console: the plain https:// address, and its old port
+https://{$LAB_BIND}:443, https://{$LAB_BIND}:8090, https://lab.{$LAB_TLS_DOMAIN:invalid} {$LAB_NAMES_LAB} {
+	reverse_proxy admin:8090 {
+		header_up X-Forwarded-For {client_ip}
+	}
+}
+
+# web UIs, on their usual ports
+https://{$LAB_BIND}:3000, https://grafana.{$LAB_TLS_DOMAIN:invalid} {$LAB_NAMES_GRAFANA} {
+	reverse_proxy grafana:3000
+}
+https://{$LAB_BIND}:8097, https://t3code.{$LAB_TLS_DOMAIN:invalid} {$LAB_NAMES_T3CODE} {
+	reverse_proxy t3code:8097
+}
+https://{$LAB_BIND}:9119, https://hermes.{$LAB_TLS_DOMAIN:invalid} {$LAB_NAMES_HERMES} {
+	reverse_proxy t3-hermes:9119
+}
+https://{$LAB_BIND}:3001, https://git.{$LAB_TLS_DOMAIN:invalid} {$LAB_NAMES_GIT} {
+	reverse_proxy forgejo:3000
+}
+
+# machine endpoints: the HTTPS twin of each plain-HTTP port (port + 10000)
+https://{$LAB_BIND}:18787, https://labxdr.{$LAB_TLS_DOMAIN:invalid} {$LAB_NAMES_LABXDR} {
+	reverse_proxy labxdr:8787
+}
+https://{$LAB_BIND}:18110, https://backup.{$LAB_TLS_DOMAIN:invalid} {$LAB_NAMES_BACKUP} {
+	reverse_proxy backup-server:8000
+}
+https://{$LAB_BIND}:18095, https://mcp.{$LAB_TLS_DOMAIN:invalid} {$LAB_NAMES_MCP} {
+	reverse_proxy mcp:8095 {
+		flush_interval -1
+	}
+}
+https://{$LAB_BIND}:30128, https://omniroute.{$LAB_TLS_DOMAIN:invalid} {$LAB_NAMES_OMNIROUTE} {
+	reverse_proxy omniroute:20128 {
+		flush_interval -1
+	}
+}
+
+import /etc/caddy/overlay/*.caddy
+import /etc/caddy/sites.d/*.caddy
+
+# plain http: the CA's root certificate (public; check its fingerprint against `lab-ca.sh fingerprint`), else to https
+http://{$LAB_BIND}:80 {
+	handle /lab-ca.crt {
+		root * /data/caddy/pki/authorities/local
+		rewrite * /root.crt
+		header Content-Type application/x-x509-ca-cert
+		file_server
+	}
+	handle {
+		redir https://{host}{uri} permanent
+	}
+}

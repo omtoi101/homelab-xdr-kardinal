@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""lab-cardinal: the lab's AI fixer (svc/cardinal). Reads labxdr, Wazuh findings and cve-intel; proposes fixes for what
+cannot be fixed automatically; a human approves each one in the lab console; reports how it went.
+
+  lab-cardinal serve            HTTP API + a pass every every_minutes
+  lab-cardinal once             one pass now, print a summary (no server)
+  lab-cardinal tasks [--all]    the current tasks, from the state file
+  lab-cardinal check            the config, and which sources and tokens are set (nothing is contacted)
+"""
+import json, os, sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from cardinal import config  # noqa: E402
+from cardinal.config import secret  # noqa: E402
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "serve"
+    try:
+        cfg = config.load()
+    except (OSError, ValueError) as e:
+        print(f"lab-cardinal: {e}", file=sys.stderr)
+        return 2
+    if cmd == "serve":
+        from cardinal.server import serve
+        serve(cfg)
+        return 0
+    if cmd == "once":
+        from cardinal.engine import Engine
+        eng = Engine(cfg)
+        print(json.dumps(eng.run_pass("cli"), indent=1))
+        for t in eng.tasks()["tasks"]:
+            if t["state"] not in ("dismissed", "resolved"):
+                print(f"{t['state']:>14} {t['severity']:<4} {','.join(t['hosts'])[:30]:<30} {t['text'][:90]}")
+        return 0
+    if cmd == "tasks":
+        from cardinal.engine import Engine
+        for t in Engine(cfg).tasks()["tasks"]:
+            if "--all" in argv or t["state"] not in ("dismissed", "resolved"):
+                ai = t.get("ai") or {}
+                print(f"[{t['state']}] {t['severity']} {','.join(t['hosts'])}: {t['text'][:120]}")
+                if ai:
+                    print(f"    AI ({ai.get('model')}): {ai.get('v')} - {ai.get('why')}")
+                    for s in ai.get("steps") or []:
+                        print(f"      - {s}")
+                if t.get("report"):
+                    print(f"    report: {t['report']['text']}")
+        return 0
+    if cmd == "check":
+        out = {"listen": cfg["listen"], "xdr": cfg["xdr"]["base"], "cve": cfg["cve"]["base"] if cfg["cve"]["enabled"] else "off",
+               "ai": cfg["ai"]["base"], "tiers": cfg["ai"]["tiers"], "outbox": cfg["outbox"], "watchlist": cfg["watchlist"],
+               "secrets set": {(f"{s}." if s else "") + k: bool(secret(cfg[s][k] if s else cfg[k])) for s, k in
+                               ((None, "read_token_env"), (None, "ops_token_env"), ("xdr", "read_token_env"), ("xdr", "alerts_token_env"),
+                                ("cve", "token_env"), ("ai", "key_env"))}}
+        print(json.dumps(out, indent=1))
+        return 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

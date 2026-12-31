@@ -1,0 +1,321 @@
+# ~/.bashrc
+# >>> MANAGED by bashrc-work/install.sh >>>  (this file is overwritten by install.sh and by a
+# backup restore; do not keep machine-specific edits here)
+#
+# Where things go (the file is portable: $HOME/$USER only, no host or user names):
+#   ~/.config/secrets/*.env   keys, mode 600, sourced first. Never captured by git backups.
+#   ~/.config/shell/*.sh      drop-ins, sourced in name order (00-overrides.sh, 50-foo.sh, ...).
+#                             claude-endpoints.sh (Claude Code profile switcher) lives here too.
+#   ~/.bashrc.local           per-machine tweaks, sourced last.
+#   below the END MANAGED line  install.sh keeps whatever you put there.
+# Safe to source twice (PATH, PROMPT_COMMAND, fnm are guarded). Everything optional may be
+# missing. Recovery: `BASHRC_SAFE=1 bash` skips secrets, drop-ins and .bashrc.local.
+
+# Non-interactive guard (keeps scp/rsync/ssh-command sessions silent).
+case $- in *i*) ;; *) return 0 2>/dev/null || exit 0 ;; esac
+
+[ -r /etc/bashrc ] && . /etc/bashrc
+if [ -r /usr/share/bash-completion/bash_completion ]; then
+	. /usr/share/bash-completion/bash_completion
+elif [ -r /etc/bash_completion ]; then
+	. /etc/bash_completion
+fi
+
+# ---------------------------------------------------------------- PATH
+# Prepend a directory only if it exists and is not already in PATH.
+path_prepend() {
+	[ -d "$1" ] || return 0
+	case ":$PATH:" in *":$1:"*) ;; *) PATH="$1:$PATH" ;; esac
+}
+path_prepend "$HOME/.local/bin"
+path_prepend "$HOME/.opencode/bin"
+path_prepend "$HOME/Documents/nvim-linux-x86_64/bin"
+export PATH
+
+# ---------------------------------------------------------------- shell options
+bind "set bell-style visible"
+bind "set completion-ignore-case on"
+bind "set show-all-if-ambiguous on"
+[ -t 0 ] && stty -ixon
+shopt -s checkwinsize histappend
+
+export HISTFILESIZE=10000 HISTSIZE=500
+export HISTCONTROL=erasedups:ignoredups:ignorespace
+
+if command -v nano >/dev/null 2>&1; then export EDITOR=nano VISUAL=nano; fi
+
+export CLICOLOR=1
+export LS_COLORS='no=00:fi=00:di=00;34:ln=01;36:pi=40;33:so=01;35:do=01;35:bd=40;33;01:cd=40;33;01:or=40;31;01:ex=01;32:*.tar=01;31:*.tgz=01;31:*.arj=01;31:*.taz=01;31:*.lzh=01;31:*.zip=01;31:*.z=01;31:*.Z=01;31:*.gz=01;31:*.bz2=01;31:*.deb=01;31:*.rpm=01;31:*.jar=01;31:*.jpg=01;35:*.jpeg=01;35:*.gif=01;35:*.bmp=01;35:*.pbm=01;35:*.pgm=01;35:*.ppm=01;35:*.tga=01;35:*.xbm=01;35:*.xpm=01;35:*.tif=01;35:*.tiff=01;35:*.png=01;35:*.mov=01;35:*.mpg=01;35:*.mpeg=01;35:*.avi=01;35:*.fli=01;35:*.gl=01;35:*.dl=01;35:*.xcf=01;35:*.xwd=01;35:*.ogg=01;35:*.mp3=01;35:*.wav=01;35:*.xml=00;31:'
+alias grep='grep --color=auto'
+export LESS_TERMCAP_mb=$'\E[01;31m' LESS_TERMCAP_md=$'\E[01;31m' LESS_TERMCAP_me=$'\E[0m'
+export LESS_TERMCAP_se=$'\E[0m' LESS_TERMCAP_so=$'\E[01;44;33m' LESS_TERMCAP_ue=$'\E[0m'
+export LESS_TERMCAP_us=$'\E[01;32m'
+
+# Token-saver settings
+export TS_BASH_COMPACT=1     # compact git/pytest/cargo/gh/... outputs
+export TS_BASH_REWRITE=1     # rewrite commands to denser variants
+export TOKEN_SAVIOR_PROFILE=optimized   # 'optimize' is invalid and silently falls back to 'full'
+export TS_MEMORY_DISABLE=1   # memory engine off (basic-memory is the single store)
+export TS_CAPTURE_DISABLED=1 # tool_capture_hook.py ignores TS_MEMORY_DISABLE; separate gate
+
+# ---------------------------------------------------------------- aliases
+alias ebrc='edit ~/.bashrc' ebrcl='edit ~/.bashrc.local' rebrc='. ~/.bashrc'
+alias da='date "+%Y-%m-%d %A %T %Z"'
+alias cp='cp -i' mv='mv -i' rm='rm -iv' mkdir='mkdir -p'
+alias ps='ps auxf' ping='ping -c 10' less='less -R' cls='clear'
+command -v apt-get >/dev/null 2>&1 && alias apt-get='sudo apt-get' apt='sudo apt'
+command -v freshclam >/dev/null 2>&1 && alias freshclam='sudo freshclam'
+alias search='grep -rli'
+alias pico='edit' spico='sedit' snano='sedit'
+alias ncdu='ncdu -x' nc='ncdu -x'
+command -v multitail >/dev/null 2>&1 && alias multitail='multitail --no-repeat -c'
+if command -v nvim >/dev/null 2>&1; then
+	alias vi='nvim' svi='sudo nvim' vis='nvim "+set si"'
+fi
+command -v notify-send >/dev/null 2>&1 && alias alert='notify-send --urgency=low -i "$([ $? = 0 ] && echo terminal || echo error)" "$(history|tail -n1|sed -e '\''s/^\s*[0-9]\+\s*//;s/[;&|]\s*alert$//'\'')"'
+[ -r "$HOME/.bashrc_help" ] && alias hlp='less ~/.bashrc_help'
+[ -d /var/www/html ] && alias web='cd /var/www/html'
+
+alias home='cd ~' cd..='cd ..' ..='cd ..' ...='cd ../..' ....='cd ../../..' .....='cd ../../../..'
+alias bd='cd "$OLDPWD"'
+alias rmd='/bin/rm --recursive --force --verbose '
+
+alias la='ls -Alh' ls='ls -aFh --color=auto' lx='ls -lXBh' lk='ls -lSrh' lc='ls -lcrh'
+alias lu='ls -lurh' lr='ls -lRh' lt='ls -ltrh' lm='ls -alh | more' lw='ls -xAh'
+alias ll='ls -Fls' labc='ls -lap'
+alias lf="ls -l | grep -E -v '^d'" ldir="ls -l | grep -E '^d'"
+
+alias mx='chmod a+x' 000='chmod -R 000' 644='chmod -R 644' 666='chmod -R 666' 755='chmod -R 755' 777='chmod -R 777'
+
+alias h='history | grep ' p='ps aux | grep ' f='find . | grep '
+alias topcpu='/bin/ps -eo pcpu,pid,user,args | sort -k 1 -r | head -10'
+countfiles() { local t; for t in files links directories; do echo "$(find . -type "${t:0:1}" | wc -l) $t"; done 2>/dev/null; }
+alias checkcommand='type -t'
+ipview() { ss -tn state established '( sport = :80 )' | awk 'NR>1{print $4}' | cut -d: -f1 | sort | uniq -c | sort -n; }
+alias openports='ss -tulpn'
+alias rebootsafe='sudo shutdown -r now' rebootforce='sudo shutdown -r -n now'
+alias diskspace='du -S | sort -n -r | more' folders='du -h --max-depth=1'
+alias folderssort='find . -maxdepth 1 -type d -print0 | xargs -0 du -sk | sort -rn'
+alias mountedinfo='df -hT'
+command -v tree >/dev/null 2>&1 && alias tree='tree -CAhF --dirsfirst' treed='tree -CAFd'
+alias mktar='tar -cvf' mkbz2='tar -cvjf' mkgz='tar -cvzf' untar='tar -xvf' unbz2='tar -xvjf' ungz='tar -xvzf'
+alias logs="sudo find /var/log -type f -exec file {} \; | grep 'text' | cut -d' ' -f1 | sed -e's/:\$//g' | grep -v '[0-9]\$' | xargs tail -f"
+alias sha1='openssl sha1'
+
+# ---------------------------------------------------------------- functions
+oport()  { sudo ss -tlnp "sport = :$1"; }
+oport2() { sudo lsof -i :"$1"; }
+
+edit()  { "${EDITOR:-nano}" "$@"; }
+sedit() { sudo "${EDITOR:-nano}" "$@"; }
+
+extract() {
+	local a
+	for a in "$@"; do
+		if [ -f "$a" ]; then
+			case $a in
+				*.tar.bz2|*.tbz2) tar xvjf "$a" ;;
+				*.tar.gz|*.tgz)   tar xvzf "$a" ;;
+				*.bz2) bunzip2 "$a" ;;
+				*.rar) rar x "$a" ;;
+				*.gz)  gunzip "$a" ;;
+				*.tar) tar xvf "$a" ;;
+				*.zip) unzip "$a" ;;
+				*.Z)   uncompress "$a" ;;
+				*.7z)  7z x "$a" ;;
+				*) echo "don't know how to extract '$a'..." ;;
+			esac
+		else
+			echo "'$a' is not a valid file!"
+		fi
+	done
+}
+
+ftext() { grep -iIHrn --color=always -- "$1" . | less -r; }
+
+# Copy with progress (replaces strace/awk hack; rsync is the sane tool)
+cpp() { rsync -ah --progress -- "$1" "$2"; }
+
+cpg() { if [ -d "$2" ]; then cp "$1" "$2" && cd "$2" || return; else cp "$1" "$2"; fi; }
+mvg() { if [ -d "$2" ]; then mv "$1" "$2" && cd "$2" || return; else mv "$1" "$2"; fi; }
+mkdirg() { mkdir -p -- "$1" && cd -- "$1" || return; }
+
+up() {
+	local d="" i
+	for ((i = 1; i <= ${1:-1}; i++)); do d+="../"; done
+	cd "${d:-..}" || return
+}
+
+pwdtail() { pwd | awk -F/ '{print $(NF-1)"/"$NF}'; }
+
+# OS version (os-release replaces the per-distro probing)
+ver() { [ -r /etc/os-release ] && . /etc/os-release && echo "${PRETTY_NAME:-$NAME}"; uname -a; }
+
+netinfo() {
+	echo "--------------- Network Information ---------------"
+	ip -br addr
+	echo
+	ip -br link
+	echo "---------------------------------------------------"
+}
+
+whatsmyip() {
+	local dev
+	dev=$(ip route show default 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}')
+	echo "Internal IP (${dev:-?}): $(ip -4 -br addr show dev "$dev" 2>/dev/null | awk '{print $3}')"
+	command -v curl >/dev/null 2>&1 && echo "External IP: $(curl -fsS --max-time 5 https://ifconfig.me 2>/dev/null)"
+}
+alias whatismyip='whatsmyip'
+
+apachelog() {
+	if [ -d /var/log/httpd ]; then cd /var/log/httpd && multitail --no-repeat -c -s 2 /var/log/httpd/*_log
+	else cd /var/log/apache2 && multitail --no-repeat -c -s 2 /var/log/apache2/*.log; fi
+}
+apacheconfig() {
+	local f
+	for f in /etc/httpd/conf/httpd.conf /etc/apache2/apache2.conf; do
+		[ -f "$f" ] && { sedit "$f"; return; }
+	done
+	echo "Error: Apache config file could not be found."
+}
+mysqlconfig() {
+	local f
+	for f in /etc/my.cnf /etc/mysql/my.cnf /usr/local/etc/my.cnf "$HOME/.my.cnf"; do
+		[ -f "$f" ] && { sedit "$f"; return; }
+	done
+	echo "Error: my.cnf file could not be found."
+}
+
+rot13() {
+	if [ $# -eq 0 ]; then tr 'a-zA-Z' 'n-za-mN-ZA-M'; else echo "$*" | tr 'a-zA-Z' 'n-za-mN-ZA-M'; fi
+}
+
+trim() {
+	local var="$*"
+	var="${var#"${var%%[![:space:]]*}"}"
+	var="${var%"${var##*[![:space:]]}"}"
+	printf '%s' "$var"
+}
+
+# ---------------------------------------------------------------- prompt
+# True if $PWD sits on a network filesystem. Reads /proc/mounts only (a virtual
+# file), so it never stats the mount and cannot block when the NAS/VPN is down.
+# Cached per directory.
+#   __netfs_is_net        PWD is on a network fs (readdir itself would block)
+#   __netfs_has_net_mount PWD merely CONTAINS one; stat-ing entries would block
+__on_netfs() {
+	if [[ "$__netfs_pwd" != "$PWD" ]]; then
+		__netfs_pwd="$PWD"
+		__netfs_is_net=0
+		__netfs_has_net_mount=0
+		local __nfs_dev __nfs_mnt __nfs_type __nfs_rest
+		while read -r __nfs_dev __nfs_mnt __nfs_type __nfs_rest; do
+			case "$__nfs_type" in
+				cifs|smb3|smb2|nfs|nfs4|fuse.sshfs|fuse.gvfsd-fuse|9p|afs|ceph)
+					__nfs_mnt="${__nfs_mnt//\\040/ }"
+					if [[ "$PWD" == "$__nfs_mnt" || "$PWD" == "$__nfs_mnt"/* ]]; then
+						__netfs_is_net=1
+					elif [[ "$__nfs_mnt" == "$PWD" || "$__nfs_mnt" == "$PWD"/* ]]; then
+						__netfs_has_net_mount=1
+					fi
+					;;
+			esac
+		done < /proc/mounts 2>/dev/null
+	fi
+	(( __netfs_is_net ))
+}
+
+# Cheap prompt: all builtins (no forks, no ls/awk/cpu sampling).
+__setprompt() {
+	local rc=${1:-$?}   # must come first
+	local RED="\[\033[0;31m\]" LRED="\[\033[1;31m\]" GREEN="\[\033[0;32m\]" BROWN="\[\033[0;33m\]"
+	local BLUE="\[\033[0;34m\]" MAG="\[\033[0;35m\]" CYAN="\[\033[0;36m\]" GRAY="\[\033[1;37m\]" NC="\[\033[0m\]"
+	local msg now
+
+	PS1=""
+	if (( rc != 0 )); then
+		case $rc in
+			1) msg="General error" ;;
+			2) msg="Missing keyword, command, or permission problem" ;;
+			126) msg="Permission problem or command is not an executable" ;;
+			127) msg="Command not found" ;;
+			128) msg="Invalid argument to exit" ;;
+			130) msg="Script terminated by Control-C" ;;
+			129|13[1-9]) msg="Fatal error signal $((rc - 128))" ;;
+			*) msg="Unknown error code" ;;
+		esac
+		PS1+="${GRAY}(${LRED}ERROR${GRAY})-(${RED}Exit Code ${LRED}${rc}${GRAY})-(${RED}${msg}${GRAY})${NC}\n"
+	fi
+
+	printf -v now '%(%a %b-%-d)T' -1; PS1+="${GRAY}(${CYAN}${now}"
+	printf -v now '%(%-I:%M:%S%P)T' -1; PS1+="${BLUE} ${now}${GRAY})-"
+	PS1+="(${MAG}\j jobs${GRAY})-"
+
+	if [[ -n ${SSH_CLIENT:-}${SSH2_CLIENT:-}${SSH_CONNECTION:-} ]]; then
+		PS1+="(${RED}\u@\h"
+	else
+		PS1+="(${RED}\u"
+	fi
+	PS1+="${GRAY}:${BROWN}\w${GRAY})"
+
+	# File count: pure-bash glob, skipped on network filesystems (see __on_netfs).
+	if __on_netfs || (( __netfs_has_net_mount )); then
+		PS1+="-(${GREEN}n/a${GRAY})"
+	else
+		local -a __f
+		local __ng; __ng=$(shopt -p nullglob dotglob)
+		shopt -s nullglob dotglob
+		__f=(*)
+		eval "$__ng"
+		PS1+="-(${GREEN}${#__f[@]} files${GRAY})"
+	fi
+	PS1+="\n"
+
+	if (( EUID != 0 )); then PS1+="${GREEN}>${NC} "; else PS1+="${RED}>${NC} "; fi
+	PS2="${GRAY}>${NC} "
+	PS3='Please enter a number from above list: '
+	PS4='+ '
+}
+# $? must reach __setprompt untouched, so a wrapper captures it before `history -a`.
+__bashrc_prompt() { local rc=$?; history -a; __setprompt "$rc"; }
+# Add the hook once, in front of any existing PROMPT_COMMAND (scalar or array form).
+if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
+	case " ${PROMPT_COMMAND[*]} " in *" __bashrc_prompt "*) ;; *) PROMPT_COMMAND=(__bashrc_prompt "${PROMPT_COMMAND[@]}") ;; esac
+else
+	# shellcheck disable=SC2178,SC2128  # scalar branch: the declare -a test above excludes arrays
+	case ";${PROMPT_COMMAND:-};" in
+		*";__bashrc_prompt;"*|*"; __bashrc_prompt;"*) ;;
+		*) PROMPT_COMMAND="__bashrc_prompt${PROMPT_COMMAND:+; $PROMPT_COMMAND}" ;;
+	esac
+fi
+
+# ---------------------------------------------------------------- tools
+if command -v fnm >/dev/null 2>&1 && [ -z "${__BASHRC_FNM:-}" ]; then
+	__BASHRC_FNM=1   # once per shell: each eval makes a new multishell dir and grows PATH
+	eval "$(fnm env --use-on-cd)"
+	# fnm's use-on-cd hook stats files on every cd, which blocks on an
+	# unreachable CIFS mount. Redefine after the eval so this wins.
+	__fnm_use_if_file_found() {
+		__on_netfs && return 0
+		if [[ -f .node-version || -f .nvmrc || -f package.json ]]; then
+			fnm use --silent-if-unchanged
+		fi
+	}
+fi
+
+# ---------------------------------------------------------------- secrets, drop-ins, local
+# Order: secrets (so drop-ins see the keys), ~/.config/shell/*.sh (includes
+# claude-endpoints.sh), optional companions, ~/.bashrc.local. A failing file never
+# stops the rest.
+if [ -z "${BASHRC_SAFE:-}" ]; then
+	for __f in "$HOME"/.config/secrets/*.env "$HOME"/.config/shell/*.sh \
+		"$HOME/.bashrc.local"; do
+		[ -f "$__f" ] && [ -r "$__f" ] || continue
+		# shellcheck disable=SC1090
+		. "$__f" || :   # a nonzero last command in a drop-in is not our problem
+	done
+	unset __f
+fi
+# <<< END MANAGED bashrc <<<
+
+# ---- UNMANAGED: install.sh preserves everything below this line. Prefer ~/.bashrc.local.

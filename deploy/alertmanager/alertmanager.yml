@@ -1,0 +1,19 @@
+# Alertmanager for the compose stack: every alert goes to labxdr's relay (POST /api/v1/alerts), which posts it with the
+# chat backend the approvals already use (the Discord bot, Slack, or the console). So alerts need no Discord webhook:
+# the bot token in .env (LABXDR_DISCORD_TOKEN) and chat.discord in the XDR config are enough. The bearer is a single
+# file gen-secrets.sh writes from LABXDR_ALERTS_TOKEN. The relay is notify-only: it cannot propose or approve anything.
+route:
+  receiver: lab
+  group_by: [alertname, host]
+  group_wait: 30s
+  group_interval: 10m
+  repeat_interval: 6h
+receivers:
+  - name: lab
+    webhook_configs:
+      - url: http://labxdr:8787/api/v1/alerts
+        send_resolved: true
+        max_alerts: 25
+        http_config:
+          authorization:
+            credentials_file: /etc/alertmanager/secrets/labxdr_alerts

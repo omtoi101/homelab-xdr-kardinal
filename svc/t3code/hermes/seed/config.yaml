@@ -1,0 +1,28 @@
+# T3 Code's Hermes coding agent (t3-hermes): copied into its data volume on FIRST start only (hermes/seed.sh).
+# After that it is Hermes' own: change it in Hermes' dashboard (LAB_PORT_T3_HERMES) or with
+# `docker compose exec t3-hermes hermes config set KEY VALUE`. Each profile (`hermes profile create NAME`) is its
+# own agent in T3 Code, with its own config, memory, skills and chats.
+
+model:
+  # An OmniRoute combo or model id (T3 Code's key: T3CODE_OMNIROUTE_KEY, so the same fence and caps).
+  # t2-brain = your largest local model, then the next; Claude: "t3-sonnet". Switch per chat in T3's model picker.
+  default: "t2-brain"
+  provider: "custom"
+  base_url: "http://omniroute:20128/v1"
+  # The key is OPENAI_API_KEY, which Hermes sends only to OPENAI_BASE_URL (this address). A named profile reads both
+  # from its own .env, never the container's environment: the ACP bridge copies them in (LAB_ACP_SYNC_ENV).
+  context_length: 200000
+
+# Compaction on slow local GPUs (svc/hermes-omni/README.md, "Long sessions"): longer waits, one summary at a time.
+compression:
+  context_timeout_seconds: 900
+  context_total_ceiling_seconds: 1500
+auxiliary:
+  compression:
+    provider: "auto"
+    model: ""
+    timeout: 900
+    max_concurrency: 1
+
+terminal:
+  backend: "local"     # runs inside this container: T3's projects are mounted at /work, nothing of the host

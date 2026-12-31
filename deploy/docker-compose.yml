@@ -1,0 +1,825 @@
+# The whole lab server-side, in one stack. One command brings up the single read-only dashboard, the XDR controller
+# and the full monitoring stack (Prometheus + Grafana + Loki); cve-intel, the alert sender and the OmniRoute gateway
+# are opt-in profiles. Agents (svc/xdr labagent) run on each host and connect in to labxdr -- they are not in compose.
+#
+#   cd deploy
+#   cp .env.example .env && chmod 600 .env && $EDITOR .env     # set LAB_BIND and GRAFANA_ADMIN_PASSWORD
+#   ./gen-secrets.sh                                           # generate tokens (.env) + the Prometheus secret file
+#   docker compose up -d                                       # core: dashboard + labxdr + prometheus + grafana + loki
+#   docker compose --profile admin up -d                       # + the admin panel (config, control, monitoring)
+#   docker compose --profile cve --profile alerts --profile gateway up -d   # add the optional services
+#   docker compose --profile backup up -d                      # + the backup server (per-host backups, admin panel)
+#   docker compose --profile full up -d                        # everything (but hermes-omni)
+#   docker compose --profile hermes-omni up -d                 # + the OmniRoute admin agent (opt-in; svc/hermes-omni)
+#   docker compose --profile mcp up -d                         # + lab-mcp: the lab as MCP tools for AI clients (svc/mcp)
+#   docker compose --profile cardinal up -d                    # + the AI fixer: plans fixes, you approve (svc/cardinal)
+#   docker compose --profile t3code up -d                      # + T3 Code: coding-agent workspaces over OmniRoute (svc/t3code)
+#   docker compose --profile t3code --profile t3-sandbox up -d # ...with per-session Docker sandboxes (opt-in, privileged)
+#   docker compose --profile t3code --profile t3-hermes up -d  # ...with a Hermes coding agent T3 drives (opt-in)
+#   docker compose --profile git up -d                         # + Forgejo, the lab's own git server (svc/forgejo; in full)
+#
+# Alerts: Alertmanager -> labxdr's notify-only relay -> the same Discord/Slack bot that asks for approvals.
+#
+# One web UI: the lab console (admin, LAB_PORT_ADMIN), with a login page. Graphs per host and for the server are in
+# Grafana (Lab hosts, Lab server), linked from the console.
+#
+# Everything publishes on ${LAB_BIND} (your LAN/WireGuard IP), never 0.0.0.0. Third-party images are pinned to a version,
+# except OmniRoute, which follows svc/gateway in tracking `latest`: it is pulled once and changes only when you run
+# `docker compose --profile gateway pull` (set OMNIROUTE_TAG to pin it). Bump images deliberately.
+name: lab
+
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
+services:
+  # ---- the single front door -------------------------------------------------------------------------------------
+  dashboard:
+    build: {context: ../svc/dashboard}
+    image: lab-dashboard:${LAB_IMAGE_TAG:-1.0}
+    restart: unless-stopped
+    init: true                                         # signals reach python (not PID 1): stop/restart are immediate
+    environment:
+      LAB_BIND: ${LAB_BIND:-127.0.0.1}                 # expanded into the browser-facing links in the mounted config
+      LABXDR_READ_TOKEN: ${LABXDR_READ_TOKEN:?run ./gen-secrets.sh first}
+      CVE_INTEL_TOKEN: ${CVE_INTEL_TOKEN:-}
+      LAB_DASHBOARD_TOKEN: ${LAB_DASHBOARD_TOKEN:-}     # optional: protect the dashboard's own API
+      LAB_DASHBOARD_PUBLISHED_ON: ${LAB_BIND:-127.0.0.1} # lets `lab-dashboard check` accept 0.0.0.0 inside the container
+      # the admin panel's settings (svc/admin): merged over the config file, only for the keys the dashboard allows
+      LAB_DASHBOARD_CONFIG_OVERRIDE: /etc/lab-dashboard/override/dashboard.json
+      # the browser-facing links in config/dashboard.config.json are built from these
+      LAB_PORT_XDR: ${LAB_PORT_XDR:-8787}
+      LAB_PORT_GRAFANA: ${LAB_PORT_GRAFANA:-3000}
+      LAB_PORT_OMNIROUTE: ${LAB_PORT_OMNIROUTE:-20128}
+      LAB_SCHEME: ${LAB_SCHEME:-http}                  # https with profile https (Caddy): the links name https://
+      LAB_OMNIROUTE_WEB_PORT: ${LAB_OMNIROUTE_WEB_PORT:-${LAB_PORT_OMNIROUTE:-20128}}   # OmniRoute's page as browsers open it
+      # ...or, by name: the public URL when one is set, else the address above
+      LAB_URL_GRAFANA: ${LAB_GRAFANA_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_GRAFANA:-3000}}
+      LAB_URL_OMNIROUTE: ${LAB_OMNIROUTE_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_OMNIROUTE_WEB_PORT:-${LAB_PORT_OMNIROUTE:-20128}}}
+    # Spool files are mode 0640, owned by labxdr (10002:10002). The dashboard reads them through that group, never as
+    # owner, and through a read-only mount: it can see the bus, it can never write to it.
+    group_add: ["10002"]
+    # a tile may point at a service on the Docker host itself (an OmniRoute or Grafana you already run):
+    # use http://host.docker.internal:PORT as its `health` URL in a local dashboard config
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - ${LAB_DASHBOARD_CONFIG_FILE:-./config/dashboard.config.json}:/etc/lab-dashboard/config.json:ro
+      - ${LAB_SPOOL_DIR:-lab-spool}:/var/lib/lab/spool:ro
+      # the host producers' own spool (backup on this host): a SECOND directory, because a day
+      # file belongs to whoever creates it first, so the XDR and host tools must never write into the same one
+      - ${LAB_HOST_SPOOL_DIR:-lab-host-spool}:/var/lib/lab/spool-host:ro
+      - lab-overrides:/etc/lab-dashboard/override:ro    # written by the admin panel only
+    # No published port: the dashboard is the lab console's internal data source (hosts, findings, actions, CVEs,
+    # events, activity, read-only). People use the console (admin, LAB_PORT_ADMIN); Prometheus scrapes it in-network.
+    depends_on: [labxdr]
+    mem_limit: 128m
+    logging: *logging
+
+  # ---- XDR controller --------------------------------------------------------------------------------------------
+  labxdr:
+    build: {context: .., dockerfile: svc/xdr/Dockerfile}
+    image: labxdr:${LAB_IMAGE_TAG:-1.0}
+    restart: unless-stopped
+    init: true                                         # SIGTERM reaches `lab-xdr serve`, which flushes state and exits
+    stop_grace_period: 30s                             # room for a cycle in progress to finish
+    environment:
+      LABXDR_READ_TOKEN: ${LABXDR_READ_TOKEN:?run ./gen-secrets.sh first}
+      LABXDR_METRICS_TOKEN: ${LABXDR_METRICS_TOKEN:?run ./gen-secrets.sh first}
+      LABXDR_DISCORD_TOKEN: ${LABXDR_DISCORD_TOKEN:-}
+      LABXDR_SLACK_TOKEN: ${LABXDR_SLACK_TOKEN:-}
+      LAB_AI_ENDPOINTS: ${LAB_AI_ENDPOINTS:-}               # the AI assistant's endpoints, in order (see .env.example)
+      LAB_AI_KEYS: ${LAB_AI_KEYS:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LABXDR_VT_KEY: ${LABXDR_VT_KEY:-}                     # optional: VirusTotal hash lookups for flagged executables
+      LABXDR_ABUSECH_KEY: ${LABXDR_ABUSECH_KEY:-}           # optional: MalwareBazaar (abuse.ch) hash lookups
+      CVE_INTEL_TOKEN: ${CVE_INTEL_TOKEN:-}
+      # The host that should reach inference ports: firewall fixes restrict a llama port to it. NOT LAB_BIND, which can be
+      # 127.0.0.1 or a WireGuard address: a fix built from that would cut the gateway off. Same default as the bridge.
+      LAB_GATEWAY_IP: ${LAB_GATEWAY_IP:-}
+      # The address agents use (written into every config `lab-xdr enroll` prints) and the one Docker publishes on.
+      # Inside the container the server listens on 0.0.0.0; these keep enroll/check from ever handing out 0.0.0.0.
+      LABXDR_PUBLIC_URL: http://${LAB_BIND:-127.0.0.1}:${LAB_PORT_XDR:-8787}
+      LABXDR_PUBLISHED_ON: ${LAB_BIND:-127.0.0.1}
+      # The admin panel: its settings (only the keys labxdr allows; never the approval gate) and the bearer of the
+      # one route it may call, POST /api/v1/ops (queue a cycle or a host audit). Blank token = no such route.
+      LABXDR_CONFIG_OVERRIDE: /etc/labxdr/override/labxdr.json
+      LABXDR_OPS_TOKEN: ${LABXDR_OPS_TOKEN:-}
+      # Alertmanager's bearer for POST /api/v1/alerts: alerts go out through the same chat bot as the approvals.
+      LABXDR_ALERTS_TOKEN: ${LABXDR_ALERTS_TOKEN:-}
+      # Where agents send scheduled backups (profile backup). labxdr derives each host's login from its secret and
+      # writes rest-server's user list into the lab-backup-auth volume; it never stores data there.
+      LABXDR_BACKUP_URL: http://${LAB_BIND:-127.0.0.1}:${LAB_PORT_BACKUP:-8110}
+      # ...and how labxdr itself reaches it, for the console's read-only Backups -> Browse and Sizes (restic, derived keys)
+      LABXDR_BACKUP_INTERNAL_URL: http://backup-server:8000
+      # every chat message links to the console, where you review and decide (approval.console in the config file)
+      LAB_CONSOLE_URL: ${LAB_CONSOLE_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_ADMIN:-8090}}
+    extra_hosts: ["host.docker.internal:host-gateway"]  # so triage can reach a LiteLLM on the Docker host
+    volumes:
+      - ${LABXDR_CONFIG_FILE:-./config/labxdr.config.json}:/etc/labxdr/config.json:ro
+      - labxdr-data:/var/lib/labxdr                    # state, host secrets, ledger, activity log: back this up
+      - ${LAB_SPOOL_DIR:-lab-spool}:/var/lib/lab/spool  # its event spool; labxdr is its only writer
+      - lab-watchlist:/var/lib/lab/watchlist           # generated cve-intel watchlist (read by cve-intel)
+      - lab-overrides:/etc/labxdr/override:ro          # written by the admin panel only
+      - lab-backup-auth:/var/lib/lab/backup-auth       # rest-server's htpasswd: labxdr is its only writer
+      - lab-cardinal-outbox:/var/lib/lab/cardinal:ro   # the AI fixer's proposals (cardinal.enabled in the config file)
+    ports: ["${LAB_BIND:-127.0.0.1}:${LAB_PORT_XDR:-8787}:8787"]         # agents on every host connect in here (HMAC-signed)
+    mem_limit: 512m
+    logging: *logging
+
+  # ---- monitoring ------------------------------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROM_RETENTION:-30d}
+      - --storage.tsdb.retention.size=${PROM_RETENTION_SIZE:-8GB}
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../svc/xdr/telemetry/prometheus/rules:/etc/prometheus/rules:ro
+      - ../svc/admin/telemetry/rules:/etc/prometheus/rules-stack:ro      # the stack's own alerts (admin metrics + up)
+      # Mount the single credentials file, not the whole secrets/ dir: the dir stays 0700 on the host (other host
+      # users can't read it) while the container's non-root user can still open the one 0644 file it needs.
+      - ${LAB_SECRETS_DIR:-./secrets}/labxdr_metrics:/etc/prometheus/secrets/labxdr_metrics:ro
+      - ${LAB_SECRETS_DIR:-./secrets}/dashboard_metrics:/etc/prometheus/secrets/dashboard_metrics:ro
+      - ${LAB_SECRETS_DIR:-./secrets}/admin_metrics:/etc/prometheus/secrets/admin_metrics:ro
+      - prometheus-data:/prometheus
+    ports: ["${LAB_INTERNAL_BIND:-127.0.0.1}:${LAB_PORT_PROMETHEUS:-9090}:9090"]   # no auth of its own: loopback unless LAB_INTERNAL_BIND
+    mem_limit: 1g
+    logging: *logging
+
+  loki:
+    image: grafana/loki:3.7.11
+    restart: unless-stopped
+    command: [-config.file=/etc/loki/loki.yml]
+    volumes:
+      - ../svc/xdr/telemetry/compose/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+    ports: ["${LAB_INTERNAL_BIND:-127.0.0.1}:${LAB_PORT_LOKI:-3100}:3100"]   # no auth of its own: loopback unless LAB_INTERNAL_BIND
+    mem_limit: 768m
+    logging: *logging
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/lab/lab-activity.json
+      GF_SERVER_ROOT_URL: ${LAB_GRAFANA_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_GRAFANA:-3000}/}
+    volumes:
+      - ../svc/xdr/telemetry/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../svc/xdr/telemetry/grafana/dashboards:/var/lib/grafana/dashboards/lab:ro
+      - ../svc/admin/telemetry/dashboards:/var/lib/grafana/dashboards/stack:ro   # "Lab stack": every service's health
+      - grafana-data:/var/lib/grafana
+    ports: ["${LAB_UI_BIND:-${LAB_BIND:-127.0.0.1}}:${LAB_PORT_GRAFANA:-3000}:3000"]   # a web UI: LAB_UI_BIND (loopback) when Caddy serves it
+    depends_on: [prometheus, loki]
+    mem_limit: 512m
+    logging: *logging
+
+  # ---- optional: the admin panel (profile: admin) ----------------------------------------------------------------
+  # Config, control and monitoring for every service here (svc/admin). It never mounts the Docker socket: only this
+  # proxy does, and its haproxy.cfg passes exactly list / stats / logs / events and start / stop / restart -- never
+  # inspect (every container's environment, i.e. these secrets), exec, create, images or volumes. No published port.
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:v0.5.0
+    restart: unless-stopped
+    profiles: [admin, full]
+    command: ["haproxy", "-f", "/etc/lab/haproxy.cfg"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ../svc/admin/deploy/haproxy.cfg:/etc/lab/haproxy.cfg:ro
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 64m
+    logging: *logging
+
+  admin:
+    build: {context: ../svc/admin}
+    image: lab-admin:${LAB_IMAGE_TAG:-1.0}
+    restart: unless-stopped
+    profiles: [admin, full]
+    init: true
+    environment:
+      LAB_ADMIN_TOKEN: ${LAB_ADMIN_TOKEN:?run ./gen-secrets.sh first (it adds LAB_ADMIN_TOKEN to an older .env too)}
+      LAB_ADMIN_VIEW_TOKEN: ${LAB_ADMIN_VIEW_TOKEN:-}
+      # the login page's users (pbkdf2 hashes; gen-secrets.sh makes the admin one and leaves its password in secrets/)
+      LAB_ADMIN_PASSWORD_HASH: ${LAB_ADMIN_PASSWORD_HASH:-}
+      LAB_VIEW_PASSWORD_HASH: ${LAB_VIEW_PASSWORD_HASH:-}
+      # the console reads the lab's data from the dashboard's read API (with its token, when one is set)
+      LAB_DASHBOARD_TOKEN: ${LAB_DASHBOARD_TOKEN:-}
+      # ...and labxdr's detail (every open action in full, findings) with the XDR read token. Decisions go through
+      # LABXDR_OPS_TOKEN, after the admin password again, and only when labxdr's config sets approval.console.
+      LABXDR_READ_TOKEN: ${LABXDR_READ_TOKEN:?run ./gen-secrets.sh first}
+      # ...and cve-intel's read API for the Security page's CVE view (read-only bearer; the browser never sees it)
+      CVE_INTEL_TOKEN: ${CVE_INTEL_TOKEN:-}
+      LAB_ADMIN_METRICS_TOKEN: ${LAB_ADMIN_METRICS_TOKEN:?run ./gen-secrets.sh first}
+      LABXDR_OPS_TOKEN: ${LABXDR_OPS_TOKEN:?run ./gen-secrets.sh first}
+      # the AI fixer's task list (read) and its dismiss / restore / ask-again (ops); blank = the Fixes page says it is off
+      CARDINAL_READ_TOKEN: ${CARDINAL_READ_TOKEN:-}
+      CARDINAL_OPS_TOKEN: ${CARDINAL_OPS_TOKEN:-}
+      # the assistant's models, through OmniRoute only, on the console's own client key; blank key = the panel says it has none
+      LAB_ADMIN_OMNIROUTE_KEY: ${LAB_ADMIN_OMNIROUTE_KEY:-}
+      LAB_ADMIN_OMNIROUTE_URL: ${LAB_ADMIN_OMNIROUTE_URL:-http://omniroute:20128/v1}
+      LAB_ADMIN_PUBLISHED_ON: ${LAB_BIND:-127.0.0.1}
+      # the browser links on the Overview are built from these
+      LAB_BIND: ${LAB_BIND:-127.0.0.1}
+      LAB_PORT_DASHBOARD: ${LAB_PORT_DASHBOARD:-8089}
+      LAB_PORT_GRAFANA: ${LAB_PORT_GRAFANA:-3000}
+      LAB_PORT_OMNIROUTE: ${LAB_PORT_OMNIROUTE:-20128}
+      LAB_PORT_T3CODE: ${LAB_PORT_T3CODE:-8097}
+      LAB_PORT_T3_HERMES: ${LAB_PORT_T3_HERMES:-9119}
+      LAB_PORT_FORGEJO: ${LAB_PORT_FORGEJO:-3001}
+      LAB_SCHEME: ${LAB_SCHEME:-http}
+      # ...each UI's address as browsers open it: its public URL when one is set, else scheme://LAB_BIND:port
+      LAB_URL_GRAFANA: ${LAB_GRAFANA_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_GRAFANA:-3000}}
+      LAB_URL_T3CODE: ${T3CODE_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_T3CODE:-8097}}
+      LAB_URL_T3_HERMES: ${LAB_T3_HERMES_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_T3_HERMES:-9119}}
+      LAB_URL_FORGEJO: ${LAB_FORGEJO_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_FORGEJO:-3001}}
+      # the client address of a request Caddy forwards (its X-Forwarded-For), for sign-in lockouts and the audit log
+      LAB_ADMIN_TRUSTED_PROXY: caddy
+    volumes:
+      - ${LAB_ADMIN_CONFIG_FILE:-./config/admin.config.json}:/etc/lab-admin/config.json:ro
+      # the config files it shows values from (read-only: its own changes go to the override volume)
+      - ${LABXDR_CONFIG_FILE:-./config/labxdr.config.json}:/etc/lab-admin/base/labxdr.json:ro
+      - ${LAB_DASHBOARD_CONFIG_FILE:-./config/dashboard.config.json}:/etc/lab-admin/base/dashboard.json:ro
+      - lab-overrides:/var/lib/lab/overrides           # the settings it writes; read-only in labxdr and the dashboard
+      - lab-admin:/var/lib/lab-admin                   # audit log, every saved version
+    ports: ["${LAB_UI_BIND:-${LAB_BIND:-127.0.0.1}}:${LAB_PORT_ADMIN:-8090}:8090"]
+    depends_on: [docker-proxy, dashboard]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 128m
+    logging: *logging
+
+  # ---- optional: alert delivery (profile: alerts) ----------------------------------------------------------------
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    restart: unless-stopped
+    profiles: [alerts, full]
+    command: [--config.file=/etc/alertmanager/alertmanager.yml, --storage.path=/alertmanager]
+    volumes:
+      # relays every alert to labxdr, which posts it with the approvals' chat bot (no Discord webhook needed)
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ${LAB_SECRETS_DIR:-./secrets}/labxdr_alerts:/etc/alertmanager/secrets/labxdr_alerts:ro   # single file; see gen-secrets.sh / README
+      - alertmanager-data:/alertmanager
+    ports: ["${LAB_INTERNAL_BIND:-127.0.0.1}:${LAB_PORT_ALERTMANAGER:-9093}:9093"]   # no auth of its own: loopback unless LAB_INTERNAL_BIND
+    depends_on: [labxdr]
+    mem_limit: 256m
+    logging: *logging
+
+  # ---- optional: CVE intelligence platform (profile: cve) --------------------------------------------------------
+  cve-intel:
+    build: {context: ../svc/cve-intel, dockerfile: Dockerfile}
+    image: cve-intel:${LAB_CVE_IMAGE_TAG:-1.0.0}
+    restart: unless-stopped
+    profiles: [cve, full]
+    init: true
+    environment:
+      TZ: ${TZ:-UTC}
+      SECRET_KEY: ${SECRET_KEY:?run ./gen-secrets.sh (sets SECRET_KEY) before enabling the cve profile}
+      API_TOKEN: ${CVE_INTEL_TOKEN:-}
+      GITHUB_TOKEN: ${CVE_GITHUB_TOKEN:-}
+      NVD_API_KEY: ${NVD_API_KEY:-}
+      DISCORD_WEBHOOK_CRITICAL: ${DISCORD_WEBHOOK_CRITICAL:-}
+      DISCORD_WEBHOOK_ALERTS: ${DISCORD_WEBHOOK_ALERTS:-}
+      DISCORD_WEBHOOK_DIGEST: ${DISCORD_WEBHOOK_DIGEST:-}
+      DISCORD_DRY_RUN: ${DISCORD_DRY_RUN:-true}
+      CONFIG_PATH: /config/config.yaml
+      DATABASE_PATH: /data/cve-intel.db
+    # cve-intel's optional lab entrypoint (svc/cve-intel/deploy/lab-entrypoint.py): merges the watchlist labxdr generates
+    # from every host's software inventory into the shipped one, then execs cve-intel unchanged.
+    entrypoint: ["python", "/lab-entrypoint.py"]
+    volumes:
+      - ../svc/cve-intel/config:/config:ro
+      - ../svc/cve-intel/deploy/lab-entrypoint.py:/lab-entrypoint.py:ro
+      - lab-watchlist:/lab/watchlist:ro
+      - cve-data:/data
+      - cve-logs:/logs
+    # no published port: the lab console's Security page is its UI (it reads cve-intel's API inside the stack, with
+    # CVE_INTEL_TOKEN); labxdr reaches it as http://cve-intel:8080. Its own SPA and login are not exposed.
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    mem_limit: 1g
+    logging: *logging
+
+  # ---- optional: backup server (profile: backup) -----------------------------------------------------------------
+  # restic's rest-server: every host's scheduled backups (svc/backup lab-backup, installed by the XDR agent after you
+  # approve a host's switch in the admin panel). One private repository per host (--private-repos: a host can never
+  # read or delete another's), plus the shared desktop-profile repository. Data in LAB_BACKUP_DIR / the backup-data
+  # volume; put it on the fileserver with docker-compose.cifs.yml (see README, "Backups").
+  backup-server:
+    image: restic/rest-server:0.15.0
+    restart: unless-stopped
+    profiles: [backup, full]
+    environment:
+      OPTIONS: --private-repos --htpasswd-file /auth/.htpasswd
+    volumes:
+      - ${LAB_BACKUP_DIR:-backup-data}:/data
+      - lab-backup-auth:/auth:ro                       # written by labxdr only
+    ports: ["${LAB_BIND:-127.0.0.1}:${LAB_PORT_BACKUP:-8110}:8000"]
+    depends_on:                                        # labxdr writes the user list before it reports healthy, and its
+      labxdr: {condition: service_healthy}             # image gives a fresh lab-backup-auth volume its owner
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    logging: *logging
+
+  # ---- optional: OmniRoute LLM gateway (profile: gateway) --------------------------------------------------------
+  redis:
+    image: docker.io/library/redis:8.12.0-alpine
+    restart: unless-stopped
+    profiles: [gateway, full]
+    command: redis-server --save 60 1 --loglevel warning
+    volumes: [redis-data:/data]
+    mem_limit: 256m
+    logging: *logging
+
+  omniroute:
+    image: ${OMNIROUTE_IMAGE:-diegosouzapw/omniroute}:${OMNIROUTE_TAG:-latest}
+    restart: unless-stopped
+    profiles: [gateway, full]
+    stop_grace_period: 40s
+    environment:
+      DATA_DIR: /app/data
+      REDIS_URL: redis://redis:6379
+      REQUIRE_API_KEY: ${REQUIRE_API_KEY:-true}
+      # Slow GPUs: a big prompt (Hermes compacting 150K tokens on a consumer GPU) takes minutes before the first
+      # token. OmniRoute's defaults (80 s for the first event, adaptive up to 180 s) answered those with 504 "Stream
+      # produced no non-ping SSE event". First event: 5 min, adaptive up to 15 min; a whole call: 15 min.
+      STREAM_READINESS_TIMEOUT_MS: ${OMNIROUTE_FIRST_TOKEN_MS:-300000}
+      STREAM_READINESS_MAX_TIMEOUT_MS: ${OMNIROUTE_FIRST_TOKEN_MAX_MS:-900000}
+      STREAM_IDLE_TIMEOUT_MS: ${OMNIROUTE_STREAM_IDLE_MS:-600000}
+      FETCH_TIMEOUT_MS: ${OMNIROUTE_REQUEST_MS:-900000}
+      # Two more limits on the wait for a reply's headers, which llama-server sends only once it has read the prompt:
+      # streamed requests are cut at 110 s whatever FETCH_TIMEOUT_MS says, and LAN hosts at 5 min. T3 Code's long
+      # threads hit the first one (504 "Fetch timeout after 110000ms").
+      OMNIROUTE_FETCH_START_TIMEOUT_CAP_MS: ${OMNIROUTE_REQUEST_MS:-900000}
+      OMNIROUTE_LOCAL_DIRECT_HEADERS_TIMEOUT_MS: ${OMNIROUTE_REQUEST_MS:-900000}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: [omniroute-data:/app/data]
+    # 20128 is the only port OmniRoute listens on for others (its 20131/20132 bind the container's loopback, 20129
+    # nothing): publishing those led nowhere.
+    ports: ["${LAB_BIND:-127.0.0.1}:${LAB_PORT_OMNIROUTE:-20128}:20128"]
+    depends_on:
+      redis: {condition: service_started}
+    mem_limit: ${OMNIROUTE_MEM_LIMIT:-3g}
+    logging: *logging
+
+  # ---- optional: hermes-omni, an AI agent that manages OmniRoute (profile: hermes-omni; NOT in `full`) -------------
+  # Temporary / beta. A Hermes agent holding HERMES_OMNI_KEY, an OmniRoute key with the `manage` scope (providers,
+  # combos, keys); OmniRoute still refuses it operator-only actions. svc/hermes-omni/README.md has the whole design.
+  # Hermes sits on `hermes-omni` (internal: no route anywhere) and reaches exactly two things: the relay to OmniRoute
+  # and a squid proxy to the public internet (private, loopback and link-local destinations refused). No docker.sock,
+  # no host paths beyond its read-only seed, no published port. Toggle it in the lab console (Services: Turn on/off),
+  # talk to it with `docker compose exec hermes-omni hermes`.
+  hermes-omni:
+    image: nousresearch/hermes-agent:v0.23.5
+    command: ["gateway", "run"]
+    restart: unless-stopped
+    profiles: [hermes-omni]
+    environment:
+      OMNIROUTE_KEY: ${HERMES_OMNI_KEY:-}
+      OMNIROUTE_URL: http://hermes-omni-relay:20128
+      OPENAI_API_KEY: ${HERMES_OMNI_KEY:-}
+      OPENAI_BASE_URL: http://hermes-omni-relay:20128/v1
+      HTTP_PROXY: http://hermes-omni-egress:3128
+      HTTPS_PROXY: http://hermes-omni-egress:3128
+      http_proxy: http://hermes-omni-egress:3128
+      https_proxy: http://hermes-omni-egress:3128
+      NO_PROXY: hermes-omni-relay,localhost,127.0.0.1
+      no_proxy: hermes-omni-relay,localhost,127.0.0.1
+      TZ: ${HERMES_OMNI_TZ:-${TZ:-UTC}}               # for cron jobs and timestamps
+      # T3 Code may drive it (its chats, its profiles) over ACP when HERMES_OMNI_T3=1: the bridge listens only on
+      # t3-hermes-omni (internal, t3code alone besides it), with its own token, and is never handed forge logins.
+      LAB_ACP: ${HERMES_OMNI_T3:-0}
+      LAB_ACP_GIT: "0"
+      LAB_ACP_TOKEN_FILE: /run/secrets/t3_acp_token
+      LAB_ACP_SYNC_ENV: OPENAI_API_KEY OPENAI_BASE_URL OMNIROUTE_KEY
+    volumes:
+      - hermes-omni-data:/opt/data
+      - ../svc/hermes-omni/seed:/opt/hermes-omni/seed:ro
+      - ../svc/hermes-omni/seed.sh:/etc/cont-init.d/00-hermes-omni-seed:ro
+      - ${LAB_SECRETS_DIR:-./secrets}/t3_hermes_omni_token:/run/secrets/t3_acp_token:ro
+      - ../svc/t3code/hermes/hermes-acp-bridge:/opt/lab/hermes-acp-bridge:ro
+      - ../svc/t3code/hermes/services.d/t3-acp-bridge:/etc/services.d/t3-acp-bridge:ro
+    tmpfs:
+      - /run:exec,mode=755
+      - /tmp:mode=1777
+    networks: [hermes-omni, t3-hermes-omni]
+    depends_on: [hermes-omni-egress, hermes-omni-relay]
+    # s6-overlay starts as root, fixes /opt/data ownership, then drops every service to the `hermes` user (10000):
+    # these are the capabilities that bootstrap needs, nothing else.
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 512
+    mem_limit: 3g
+    logging: *logging
+
+  # web search/extract: public internet on ports 80/443 only (svc/hermes-omni/egress/squid.conf)
+  hermes-omni-egress:
+    build: {context: ../svc/hermes-omni/egress}
+    image: hermes-omni-egress:${LAB_IMAGE_TAG:-1.0}
+    restart: unless-stopped
+    profiles: [hermes-omni]
+    networks: [hermes-omni, default]
+    tmpfs: [/run, /var/cache/squid, /var/log/squid]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 256m
+    logging: *logging
+
+  # the only LAN destination: OmniRoute (fixed target, one port). Same image as hermes-omni-egress.
+  hermes-omni-relay:
+    image: hermes-omni-egress:${LAB_IMAGE_TAG:-1.0}
+    pull_policy: never
+    restart: unless-stopped
+    profiles: [hermes-omni]
+    command: ["socat", "TCP-LISTEN:20128,fork,reuseaddr", "TCP:${HERMES_OMNI_UPSTREAM:-omniroute:20128}"]
+    networks: [hermes-omni, default]
+    depends_on: [hermes-omni-egress]                   # builds the shared image first
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 64m
+    logging: *logging
+
+  # ---- optional: lab-mcp, the lab as MCP tools for AI clients (profile: mcp, and full) ----------------------------
+  # Claude Code, Hermes and Open WebUI connect to http://LAB_BIND:LAB_PORT_MCP/mcp with their own bearer token
+  # (secrets/lab_mcp_clients; the server holds only hashes). Read-only: labxdr's read API, Prometheus, OmniRoute's
+  # /v1/models; it spends model time only through ask_local (local combos) and escalate (Claude haiku/sonnet, graded
+  # by the brain, budgeted). No Docker access, no labxdr ops, no decisions. svc/mcp/README.md.
+  mcp:
+    build: {context: ../svc/mcp}
+    image: lab-mcp:${LAB_IMAGE_TAG:-1.0}
+    restart: unless-stopped
+    profiles: [mcp, full]
+    init: true
+    environment:
+      LABXDR_URL: http://labxdr:8787
+      LABXDR_READ_TOKEN: ${LABXDR_READ_TOKEN:?run ./gen-secrets.sh first}
+      PROMETHEUS_URL: http://prometheus:9090
+      OMNIROUTE_URL: ${LAB_MCP_OMNIROUTE_URL:-http://omniroute:20128}
+      LAB_MCP_OMNIROUTE_KEY: ${LAB_MCP_OMNIROUTE_KEY:-}            # its own OmniRoute client key (blank: no model tools)
+      LAB_MCP_CLAUDE_DAILY_USD: ${LAB_MCP_CLAUDE_DAILY_USD:-1.5}
+      LAB_MCP_CLAUDE_DAILY_CALLS: ${LAB_MCP_CLAUDE_DAILY_CALLS:-20}
+      LAB_MCP_ALLOWED_ORIGINS: ${LAB_MCP_ALLOWED_ORIGINS:-}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ${LAB_SECRETS_DIR:-./secrets}/lab_mcp_tokens:/run/secrets/lab_mcp_tokens:ro   # name:sha256 per client, no token
+      - lab-mcp:/var/lib/lab-mcp                         # audit log, Claude ledger (no prompt text in either)
+    ports: ["${LAB_BIND:-127.0.0.1}:${LAB_PORT_MCP:-8095}:8095"]
+    depends_on: [labxdr, prometheus]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 128m
+    logging: *logging
+
+  # ---- optional: the cardinal, the lab's AI fixer (profile: cardinal, and full) ----------------------------------
+  # Reads labxdr (what could not be fixed automatically, Wazuh's findings, failed fixes), cve-intel (fresh CVEs on
+  # software you run) and labxdr's generated inventory; asks models only through OmniRoute (its own client key, tiers
+  # in its config); writes tasks and ONE outbox file of lab.action/1 proposals that labxdr reads, re-validates and asks
+  # you about. It cannot approve, run a command or reach a host. The console's Fixes page is its UI; chat messages go
+  # through labxdr's notify-only relay. svc/cardinal/README.md.
+  cardinal:
+    build: {context: ../svc/cardinal}
+    image: lab-cardinal:${LAB_IMAGE_TAG:-1.0}
+    restart: unless-stopped
+    profiles: [cardinal, full]
+    init: true
+    environment:
+      LABXDR_READ_TOKEN: ${LABXDR_READ_TOKEN:?run ./gen-secrets.sh first}
+      LABXDR_ALERTS_TOKEN: ${LABXDR_ALERTS_TOKEN:-}                 # chat notifications through labxdr's relay
+      CVE_INTEL_TOKEN: ${CVE_INTEL_TOKEN:-}
+      CARDINAL_READ_TOKEN: ${CARDINAL_READ_TOKEN:-}                 # blank: its API is off (gen-secrets.sh fills it)
+      CARDINAL_OPS_TOKEN: ${CARDINAL_OPS_TOKEN:-}
+      CARDINAL_OMNIROUTE_KEY: ${CARDINAL_OMNIROUTE_KEY:-}           # its own OmniRoute client key (blank: no AI, tasks stay "analysing")
+      CARDINAL_AI_URL: ${CARDINAL_OMNIROUTE_URL:-http://omniroute:20128/v1}
+      CARDINAL_CONFIG: /etc/lab-cardinal/config.json
+      TZ: ${TZ:-UTC}
+    extra_hosts: ["host.docker.internal:host-gateway"]   # an OmniRoute outside this stack: CARDINAL_OMNIROUTE_URL
+    volumes:
+      - ${CARDINAL_CONFIG_FILE:-./config/cardinal.config.json}:/etc/lab-cardinal/config.json:ro
+      - lab-cardinal:/var/lib/lab-cardinal                 # tasks, cached verdicts, token use
+      - lab-cardinal-outbox:/var/lib/lab-cardinal/outbox   # its proposals; read-only in labxdr
+      - lab-watchlist:/var/lib/lab/watchlist:ro            # labxdr's inventory: which software runs where
+    # No published port: the console reads it in-network.
+    depends_on: [labxdr]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 128m
+    logging: *logging
+
+  # ---- optional: T3 Code, coding-agent workspaces you drive from a phone or laptop (profile: t3code, and full) ------
+  # T3 Code (MIT, https://t3.codes) runs Claude Code, Codex and OpenCode sessions in /work and its worktrees. lab-t3code
+  # gives it one Claude instance per OmniRoute tier (its own client key, T3CODE_OMNIROUTE_KEY) plus one for every
+  # model OmniRoute offers that key. Devices pair with `docker compose exec t3code lab-t3code pair` (the link is the
+  # credential: it never reaches the logs). No Docker access of its own: the sandboxed instances (sbx-*) reach only
+  # the t3-sandbox daemon below, and only while that profile runs. svc/t3code/README.md.
+  t3code:
+    build: {context: ../svc/t3code}
+    image: lab-t3code:${LAB_IMAGE_TAG:-1.0}
+    hostname: t3code                                     # T3's "Open in VS Code" links name it: t3@t3code.local (lab-t3code ssh)
+    restart: unless-stopped
+    profiles: [t3code, full]
+    init: true
+    environment:
+      T3CODE_OMNIROUTE_URL: ${T3CODE_OMNIROUTE_URL:-http://omniroute:20128}
+      T3CODE_OMNIROUTE_KEY: ${T3CODE_OMNIROUTE_KEY:-}               # its own OmniRoute client key (blank: no OmniRoute instances)
+      T3CODE_TIERS: ${T3CODE_TIERS:-}                               # blank: every tier the key may use
+      T3CODE_AGENTS: ${T3CODE_AGENTS:-codex,opencode}               # besides Claude Code: these on OmniRoute too ("none": neither)
+      T3CODE_HERMES: ${T3CODE_HERMES:-}                             # Hermes agents T3 drives over ACP: code (t3-hermes), omni (the OmniRoute admin agent)
+      T3CODE_FORGEJO_URL: ${T3CODE_FORGEJO_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_FORGEJO:-3001}}   # the lab's git server, as browsers name it
+      GH_TOKEN: ${T3CODE_GH_TOKEN:-}                                # gh/git when no token is saved in T3 (svc/t3code README)
+      T3CODE_HEXSTRIKE: ${T3CODE_HEXSTRIKE:-}                       # kali's address: its HexStrike for the desktop tier, over SSH (lab-t3code hexstrike)
+      T3CODE_SSH_ADDR: ${LAB_BIND:-127.0.0.1}                       # what lab-t3code ssh prints: where port 22 is published
+      T3CODE_SSH_PORT: ${LAB_PORT_T3CODE_SSH:-2222}
+      T3CODE_STATUS_PORT: "8098"                                    # the console's read-only status page (not published)
+      T3CODE_PUBLIC_URL: ${T3CODE_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_T3CODE:-8097}}   # what pairing links name
+      # a sandbox runs on the sandbox daemon's network, so it reaches OmniRoute at its published address
+      T3CODE_SANDBOX_OMNIROUTE_URL: ${T3CODE_SANDBOX_OMNIROUTE_URL:-http://${LAB_BIND:-127.0.0.1}:${LAB_PORT_OMNIROUTE:-20128}}
+      DOCKER_HOST: tcp://t3-sandbox:2376
+      DOCKER_TLS_VERIFY: "1"
+      DOCKER_CERT_PATH: /certs/client
+      T3_SANDBOX_USER: "0:0"                                        # rootless daemon: root in a session is uid 1000 on the volumes
+      # the lab CA (profile https: Caddy's root, public part only): T3, its agents and git trust it for the lab's Forgejo
+      LAB_CA_FILE: /etc/lab-ca/lab-ca.crt
+      NODE_EXTRA_CA_CERTS: /etc/lab-ca/lab-ca.crt
+      GIT_CONFIG_COUNT: "2"
+      GIT_CONFIG_KEY_0: http.${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_FORGEJO:-3001}/.sslCAInfo
+      GIT_CONFIG_VALUE_0: /etc/lab-ca/lab-ca.crt
+      # Forgejo's clone URLs name LAB_FORGEJO_PUBLIC_URL (another proxy, by name): reach it directly, as above
+      GIT_CONFIG_KEY_1: url.${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_FORGEJO:-3001}/.insteadOf
+      GIT_CONFIG_VALUE_1: ${LAB_FORGEJO_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_FORGEJO:-3001}/}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - lab-t3code:/var/lib/t3code                       # T3's state, paired devices, worktrees, the agents' Claude dirs
+      - ${T3CODE_WORK_DIR:-lab-t3code-work}:/work        # the projects
+      - lab-t3-sandbox-certs:/certs:ro                   # the sandbox daemon's client certificate (empty: sandbox off)
+      - lab-ca:/etc/lab-ca:ro                            # Caddy's root certificate (empty without profile https)
+      - ${LAB_SECRETS_DIR:-./secrets}/t3code_ssh:/run/lab-ssh:ro   # authorized_keys (public keys only); a directory, so an editor's new file is seen
+      # one file each (gen-secrets.sh): the Hermes bridges' tokens, the Forgejo bot's password (T3 makes its own token)
+      - ${LAB_SECRETS_DIR:-./secrets}/t3_hermes_token:/run/secrets/t3_hermes_token:ro
+      - ${LAB_SECRETS_DIR:-./secrets}/t3_hermes_omni_token:/run/secrets/t3_hermes_omni_token:ro
+      - ${LAB_SECRETS_DIR:-./secrets}/forgejo_t3code_password:/run/secrets/forgejo_t3code_password:ro
+    ports:
+      - "${LAB_UI_BIND:-${LAB_BIND:-127.0.0.1}}:${LAB_PORT_T3CODE:-8097}:8097"
+      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_T3CODE_SSH:-2222}:22"   # SSH by key only; nothing listens until there is a key
+    networks: [default, t3-sandbox, t3-hermes-omni]
+    read_only: true
+    tmpfs: ["/tmp:size=1g,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 1024
+    mem_limit: ${T3CODE_MEM_LIMIT:-4g}
+    logging: *logging
+
+  # ---- opt-in: the T3 Code sandbox daemon (profile: t3-sandbox only; NOT in full) -----------------------------------
+  # Rootless Docker-in-Docker: its own daemon, images and network, so a sandboxed session never sees the host's
+  # containers. The daemon itself runs as uid 1000 and every container it starts is confined to a user namespace
+  # (root in a session = uid 1000 on the volumes; even a --privileged container cannot mount a host disk). The outer
+  # container still needs `privileged` for that namespace setup, which is why it is opt-in and talks TLS only to
+  # t3code on a private network. Each session: no capabilities, only its project mounted.
+  t3-sandbox:
+    image: docker:${T3_SANDBOX_DIND_TAG:-28-dind-rootless}
+    restart: unless-stopped
+    profiles: [t3-sandbox]
+    hostname: t3-sandbox                                 # the name its TLS certificate is issued for (t3code connects to it)
+    privileged: true
+    environment:
+      DOCKER_TLS_CERTDIR: /certs
+    volumes:
+      - lab-t3-sandbox-certs:/certs
+      - lab-t3-sandbox-docker:/home/rootless/.local/share/docker
+      - lab-t3code:/var/lib/t3code                       # the same paths as in t3code: a bind mount names a path here
+      - ${T3CODE_WORK_DIR:-lab-t3code-work}:/work
+    networks: [t3-sandbox]
+    pids_limit: 4096
+    mem_limit: ${T3_SANDBOX_MEM_LIMIT:-8g}
+    logging: *logging
+
+  # ---- opt-in: a Hermes coding agent that T3 Code drives (profile: t3-hermes only; NOT in full) ---------------------
+  # Hermes (nousresearch/hermes-agent, the same image as hermes-omni) with T3's projects at /work: T3 Code reaches it
+  # over ACP through its bridge (svc/t3code/hermes, token secrets/t3_hermes_token, nothing published for it) and shows
+  # one agent per Hermes profile, each with its own config, memory, skills and chats. Models through OmniRoute on T3
+  # Code's own key; git through the forge logins T3 Code holds (written per session to a tmpfs file, never the env).
+  # Hermes' own dashboard (profiles, config, skills, sessions) on LAB_PORT_T3_HERMES, behind its password.
+  t3-hermes:
+    image: nousresearch/hermes-agent:${HERMES_TAG:-v0.23.5}
+    command: ["sleep", "infinity"]                     # Hermes itself runs per ACP session (the bridge) and for the dashboard
+    restart: unless-stopped
+    profiles: [t3-hermes]
+    environment:
+      HERMES_UID: "1000"                               # the same uid as T3 Code's agents: files in /work stay one owner's
+      HERMES_GID: "1000"
+      OPENAI_API_KEY: ${T3CODE_OMNIROUTE_KEY:-}
+      OPENAI_BASE_URL: http://omniroute:20128/v1
+      LAB_ACP: "1"
+      LAB_ACP_GIT: "1"                                 # take the forge logins T3 Code forwards (git only)
+      LAB_ACP_TOKEN_FILE: /run/secrets/t3_acp_token
+      LAB_ACP_SYNC_ENV: OPENAI_API_KEY OPENAI_BASE_URL # a named profile reads these from its own .env only: kept in step
+      HERMES_WRITE_SAFE_ROOT: /work:/opt/data          # the image allows writes under /opt/data only: add T3's projects
+      HERMES_DASHBOARD: "1"
+      HERMES_DASHBOARD_PORT: "9119"
+      HERMES_DASHBOARD_BASIC_AUTH_USERNAME: ${T3_HERMES_DASHBOARD_USER:-lab}
+      HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: ${T3_HERMES_DASHBOARD_PASSWORD:-}   # blank: the dashboard refuses to start
+      # git trusts the lab CA for the lab's Forgejo only (the forge logins T3 Code forwards), as in t3code
+      GIT_CONFIG_COUNT: "2"
+      GIT_CONFIG_KEY_0: http.${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_FORGEJO:-3001}/.sslCAInfo
+      GIT_CONFIG_VALUE_0: /etc/lab-ca/lab-ca.crt
+      # Forgejo's clone URLs name LAB_FORGEJO_PUBLIC_URL (another proxy, by name): reach it directly, as above
+      GIT_CONFIG_KEY_1: url.${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_FORGEJO:-3001}/.insteadOf
+      GIT_CONFIG_VALUE_1: ${LAB_FORGEJO_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_FORGEJO:-3001}/}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - lab-t3-hermes:/opt/data                        # its config, profiles, memory, skills, sessions
+      - ${T3CODE_WORK_DIR:-lab-t3code-work}:/work      # T3 Code's projects and worktrees, at the same path
+      - ${LAB_SECRETS_DIR:-./secrets}/t3_hermes_token:/run/secrets/t3_acp_token:ro
+      - ../svc/t3code/hermes/hermes-acp-bridge:/opt/lab/hermes-acp-bridge:ro
+      - ../svc/t3code/hermes/services.d/t3-acp-bridge:/etc/services.d/t3-acp-bridge:ro
+      - ../svc/t3code/hermes/gitconfig:/etc/gitconfig:ro
+      - ../svc/t3code/hermes/seed:/opt/lab/seed:ro
+      - ../svc/t3code/hermes/seed.sh:/etc/cont-init.d/00-t3-hermes-seed:ro
+      - lab-ca:/etc/lab-ca:ro
+    ports: ["${LAB_UI_BIND:-${LAB_BIND:-127.0.0.1}}:${LAB_PORT_T3_HERMES:-9119}:9119"]   # Hermes' dashboard only (password)
+    tmpfs:
+      - /run:exec,mode=755
+      - /tmp:mode=1777
+    # not read_only: the image's start-up changes the `hermes` user to uid 1000 (HERMES_UID) with usermod, which edits
+    # /etc/passwd; with uid 10000 it could not write T3's projects. Capabilities, privileges and ports stay locked down.
+    read_only: false
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]   # s6's start as root, then everything as `hermes`
+    security_opt: [no-new-privileges:true]
+    pids_limit: 1024
+    mem_limit: ${T3_HERMES_MEM_LIMIT:-4g}
+    logging: *logging
+
+  # ---- optional: Forgejo, the lab's own git server (profile: git, and full) -------------------------------------------
+  # Forgejo (GPL, https://forgejo.org), long-term-support line, rootless, SQLite. Your admin account and T3 Code's bot
+  # (`t3code`, in the `lab` organisation's `agents` team) are made by svc/forgejo/lab-forgejo from their secret files;
+  # sign-up is off and every page needs a login. Mirror repositories to or from GitHub in a repository's settings.
+  # T3 Code signs in as the bot (its Forgejo provider, git) and hands that login to the Hermes coding agent.
+  forgejo:
+    image: codeberg.org/forgejo/forgejo:${FORGEJO_TAG:-15.0.14}-rootless
+    command: ["/bin/sh", "/opt/lab/lab-forgejo"]
+    restart: unless-stopped
+    profiles: [git, full]
+    environment:
+      LAB_FORGEJO_ADMIN: ${LAB_FORGEJO_ADMIN:-labadmin}
+      FORGEJO__database__DB_TYPE: sqlite3
+      FORGEJO__server__ROOT_URL: ${LAB_FORGEJO_PUBLIC_URL:-${LAB_SCHEME:-http}://${LAB_BIND:-127.0.0.1}:${LAB_PORT_FORGEJO:-3001}/}
+      FORGEJO__server__HTTP_PORT: "3000"
+      FORGEJO__server__DISABLE_SSH: "true"             # https only: tokens, no keys to manage
+      FORGEJO__server__START_SSH_SERVER: "false"
+      FORGEJO__security__INSTALL_LOCK: "true"
+      FORGEJO__security__SECRET_KEY: ${FORGEJO_SECRET_KEY:-}         # gen-secrets.sh; lab-forgejo refuses to start without it
+      FORGEJO__service__DISABLE_REGISTRATION: "true"
+      FORGEJO__service__REQUIRE_SIGNIN_VIEW: "true"
+      FORGEJO__service__DEFAULT_KEEP_EMAIL_PRIVATE: "true"
+      FORGEJO__openid__ENABLE_OPENID_SIGNIN: "false"
+      FORGEJO__openid__ENABLE_OPENID_SIGNUP: "false"
+      FORGEJO__repository__DEFAULT_PRIVATE: private
+      FORGEJO__repository__DEFAULT_BRANCH: main
+      FORGEJO__log__LEVEL: Warn
+      TZ: ${TZ:-UTC}
+    volumes:
+      - lab-forgejo:/var/lib/gitea                     # repositories, the database, app.ini
+      - ../svc/forgejo/lab-forgejo:/opt/lab/lab-forgejo:ro
+      - ${LAB_SECRETS_DIR:-./secrets}/forgejo_admin_password:/run/secrets/forgejo_admin_password:ro
+      - ${LAB_SECRETS_DIR:-./secrets}/forgejo_t3code_password:/run/secrets/forgejo_t3code_password:ro
+    ports: ["${LAB_UI_BIND:-${LAB_BIND:-127.0.0.1}}:${LAB_PORT_FORGEJO:-3001}:3000"]
+    tmpfs: ["/tmp:mode=1777"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 512
+    mem_limit: ${FORGEJO_MEM_LIMIT:-1g}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/api/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    logging: *logging
+
+  # ---- optional: HTTPS for everything (profile: https; deploy/README.md "HTTPS") ------------------------------------
+  # Caddy with its own internal CA (no public name, no ACME): the web UIs on their usual ports, HTTPS only (http:// on
+  # the same port redirects), and an HTTPS twin of each machine endpoint at port + 10000, whose plain-HTTP port stays
+  # for the clients already using it. With it on, set LAB_UI_BIND=127.0.0.1 (the UIs' own ports leave the LAN) and
+  # LAB_SCHEME=https (the links and the URLs services hand out). Its root certificate, the public part only, is copied
+  # to the lab-ca volume for the containers that call an HTTPS UI (T3 Code and Hermes to Forgejo), and served at
+  # http://LAB_BIND/lab-ca.crt for your devices to trust (deploy/lab-ca.sh). Not in `full`: it takes the UIs' ports.
+  caddy:
+    image: caddy:${CADDY_TAG:-2.11.9-alpine}
+    restart: unless-stopped
+    profiles: [https]
+    init: true
+    environment:
+      LAB_BIND: ${LAB_BIND:-127.0.0.1}
+      LAB_TLS_DOMAIN: ${LAB_TLS_DOMAIN:-invalid}     # optional names (Caddyfile); blank: *.invalid, never resolved
+      LAB_TLS_NAMES: ${LAB_TLS_NAMES:-}              # more names per site: site=name[,name] ... (checked below)
+      LAB_TRUSTED_PROXIES: ${LAB_TRUSTED_PROXIES:-127.0.0.1/32}   # a proxy in front; its X-Forwarded-For is believed
+    extra_hosts: ["host.docker.internal:host-gateway"]   # for a sites.d entry that fronts a service on the host itself
+    # caddy, and a loop that keeps lab-ca/lab-ca.crt equal to the CA's root certificate (made on first start)
+    command:
+      - sh
+      - -c
+      - |
+        # LAB_TLS_NAMES "grafana=grafana-x.home.lan lab=a.lan,b.lan" -> LAB_NAMES_GRAFANA etc.; names only (the
+        # Caddyfile takes them as text)
+        for kv in $$LAB_TLS_NAMES; do
+          k=$${kv%%=*}; v=$$(printf %s "$${kv#*=}" | tr , ' ')
+          case "$$k" in lab|grafana|t3code|hermes|git|labxdr|backup|mcp|omniroute|wazuh|jellyfin) ;;
+            *) echo "LAB_TLS_NAMES: unknown site '$$k'" >&2; exit 2;; esac
+          for n in $$v; do printf %s "$$n" | grep -Eqx '[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?' ||
+            { echo "LAB_TLS_NAMES: not a host name: '$$n'" >&2; exit 2; }; done
+          export "LAB_NAMES_$$(printf %s "$$k" | tr a-z A-Z)=$$v"
+        done
+        caddy run --config /etc/caddy/Caddyfile --adapter caddyfile & pid=$$!
+        trap 'kill -TERM $$pid; wait $$pid; exit 0' TERM INT
+        root=/data/caddy/pki/authorities/local/root.crt
+        while kill -0 $$pid 2>/dev/null; do
+          if [ -s $$root ] && ! cmp -s $$root /lab-ca/lab-ca.crt; then
+            cp $$root /lab-ca/.lab-ca.crt.new && chmod 644 /lab-ca/.lab-ca.crt.new && mv -f /lab-ca/.lab-ca.crt.new /lab-ca/lab-ca.crt
+          fi
+          sleep 20 & wait $$!
+        done
+        wait $$pid
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/sites.d:/etc/caddy/sites.d:ro          # your own extra sites (*.caddy, not in git)
+      - caddy-data:/data                               # the CA (its private key never leaves this volume) and the certificates
+      - caddy-config:/config
+      - lab-ca:/lab-ca                                 # the CA's root certificate only (public), for the containers above
+    ports:
+      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_HTTP:-80}:80"            # http: the CA certificate, else a redirect to https
+      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_HTTPS:-443}:443"         # the console
+      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_ADMIN:-8090}:8090"       # the console, at its usual port
+      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_GRAFANA:-3000}:3000"
+      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_T3CODE:-8097}:8097"
+      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_T3_HERMES:-9119}:9119"
+      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_FORGEJO:-3001}:3001"
+      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_XDR_TLS:-18787}:18787"   # labxdr (agents still use plain http on 8787)
+      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_BACKUP_TLS:-18110}:18110"
+      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_MCP_TLS:-18095}:18095"
+      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_OMNIROUTE_TLS:-30128}:30128"   # OmniRoute's page and API over https
+    tmpfs: ["/tmp"]
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE, CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 256
+    mem_limit: 256m
+    logging: *logging
+
+networks:
+  hermes-omni:
+    internal: true         # hermes-omni's only network: no gateway, so no route to the LAN or the internet
+  t3-sandbox: {}           # t3code and its sandbox daemon only: sandboxes never share a network with the lab's services
+  t3-hermes-omni:
+    internal: true         # t3code and hermes-omni only (its ACP bridge): no route anywhere, nothing else on it
+
+volumes:
+  lab-spool:
+  lab-host-spool:        # empty unless LAB_HOST_SPOOL_DIR points the dashboard at a host directory
+  lab-watchlist:
+  lab-overrides:         # the admin panel's settings (written by admin only)
+  lab-admin:             # the admin panel's audit log and saved versions
+  labxdr-data:
+  prometheus-data:
+  loki-data:
+  grafana-data:
+  alertmanager-data:
+  cve-data:
+  cve-logs:
+  redis-data:
+  omniroute-data:
+  hermes-omni-data:      # hermes-omni's config, memory, sessions, skills
+  lab-mcp:               # lab-mcp's audit log and Claude ledger
+  lab-cardinal:          # the AI fixer's tasks, cached verdicts and token use
+  lab-cardinal-outbox:   # its proposals (cardinal writes, labxdr reads)
+  lab-backup-auth:       # rest-server's htpasswd (labxdr writes it; one user per enrolled host + desktop)
+  backup-data:           # the backups themselves, unless LAB_BACKUP_DIR or docker-compose.cifs.yml puts them elsewhere
+  caddy-data:            # Caddy's internal CA (private key) and certificates
+  caddy-config:
+  lab-ca:                # the CA's root certificate only (public): written by caddy, read by t3code and t3-hermes
+  lab-t3code:            # T3 Code's state: paired devices, threads, worktrees, the agents' Claude dirs (holds its OmniRoute key)
+  lab-t3code-work:       # T3 Code's projects (/work), unless T3CODE_WORK_DIR points at a host directory
+  lab-t3-sandbox-certs:  # the sandbox daemon's TLS certificates
+  lab-t3-sandbox-docker: # the sandbox daemon's images and containers
+  lab-t3-hermes:         # T3 Code's Hermes coding agent: its config, profiles, memory, skills, sessions
+  lab-forgejo:           # Forgejo: repositories, database, app.ini

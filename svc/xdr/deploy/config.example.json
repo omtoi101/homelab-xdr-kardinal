@@ -1,0 +1,92 @@
+{
+  "listen": "192.168.1.10:8787",
+  "data_dir": "/var/lib/labxdr",
+  "spool": "/var/lib/lab/spool",
+  "bridge": "/opt/labxdr/bridge/labbridge.py",
+  "inbox": "/var/lib/labxdr/inbox",
+  "cycle_minutes": 60,
+  "audit_minutes": 180,
+  "poll_seconds": 60,
+  "approval": {
+    "require_from_tier": 1,
+    "ttl_hours": 24,
+    "reask_hours": 24,
+    "rejected_snooze_days": 7,
+    "max_requests_per_cycle": 8
+  },
+  "disabled_verbs": [
+    "service.stop"
+  ],
+  "chat": {
+    "backend": "discord",
+    "poll_seconds": 20,
+    "discord": {
+      "channel_id": "YOUR_CHANNEL_ID",
+      "token_env": "LABXDR_DISCORD_TOKEN",
+      "approvers": [
+        "YOUR_DISCORD_USER_ID"
+      ]
+    },
+    "slack": {
+      "channel": "C0123456789",
+      "token_env": "LABXDR_SLACK_TOKEN",
+      "approvers": [
+        "U0123456789"
+      ]
+    }
+  },
+  "triage": {
+    "enabled": true,
+    "use": ["omniroute", "-claude"],
+    "providers": {
+      "omniroute": {"api": "openai", "base": "http://192.168.1.10:20128/v1", "model": "t2-brain", "key_env": "LABXDR_AI_OMNIROUTE_KEY"},
+      "claude": {"api": "openai", "base": "http://192.168.1.10:20128/v1", "model": "t3-haiku", "key_env": "LABXDR_AI_OMNIROUTE_KEY", "external": true, "via": "omniroute"}
+    },
+    "timeout": 90
+  },
+  "cve": {
+    "enabled": true,
+    "base": "http://127.0.0.1:8080",
+    "token_env": "CVE_INTEL_TOKEN",
+    "every_minutes": 60,
+    "min_priority": 40,
+    "watchlist_out": "/var/lib/labxdr/watchlist.lab.yaml"
+  },
+  "telemetry": {
+    "gpu_hot_c": 85,
+    "disk_free_ratio": 0.1,
+    "mem_free_ratio": 0.05,
+    "alert_cooldown_hours": 6
+  },
+  "llama_endpoints": [],
+  "loki": {
+    "url": "http://192.168.1.10:3100"
+  },
+  "activity": {
+    "max_mb": 20,
+    "keep": 5
+  },
+  "runtime": {
+    "allow_cpu": [
+      "llama-server*",
+      "ollama*",
+      "ffmpeg",
+      "jellyfin*",
+      "make",
+      "cc1*",
+      "kvm",
+      "vm*",
+      "ct*",
+      "kernel",
+      "(rest)"
+    ],
+    "allow_gpu": [
+      "llama-server*",
+      "ollama*",
+      "python*"
+    ],
+    "allow_suspects": [],
+    "sustain_minutes": 15,
+    "fork_rate_hot": 300
+  }
+}

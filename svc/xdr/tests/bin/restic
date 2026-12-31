@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# mock restic: the agent only checks that restic is installed; lab-backup itself is tested against real restic in svc/backup
+echo "restic $*" >> "${FAKE_LOG:-/dev/null}"
+exit 0

@@ -1,0 +1,21 @@
+{
+  "_comment": "lab-dashboard config for the unified compose stack (deploy/). Mounted read-only at /etc/lab-dashboard/config.json. `health` URLs use compose service names (reachable from the dashboard container); `url` links use ${LAB_BIND} (expanded from the environment) so the browser can reach them. Secrets come from the environment, never this file.",
+
+  "listen": "0.0.0.0:8089",
+  "spool": ["/var/lib/lab/spool", "/var/lib/lab/spool-host"],
+  "event_window_days": 3,
+  "refresh_seconds": 20,
+
+  "xdr": {"base": "http://labxdr:8787", "read_token_env": "LABXDR_READ_TOKEN"},
+  "cve": {"enabled": true, "base": "http://cve-intel:8080", "token_env": "CVE_INTEL_TOKEN"},
+
+  "services": [
+    {"name": "XDR controller",   "kind": "labxdr",     "health": "http://labxdr:8787/healthz",    "url": null},
+    {"name": "CVE intelligence", "kind": "cve-intel",  "health": "http://cve-intel:8080/api/health", "url": null},
+    {"name": "Grafana",          "kind": "grafana",    "health": "http://grafana:3000/api/health", "url": "${LAB_URL_GRAFANA}"},
+    {"name": "Prometheus",       "kind": "prometheus", "health": "http://prometheus:9090/-/healthy", "url": "${LAB_URL_GRAFANA}/alerting/list"},
+    {"name": "Loki",             "kind": "loki",       "health": "http://loki:3100/ready",         "url": null},
+    {"name": "OmniRoute gateway","kind": "gateway",    "health": "http://omniroute:20128/healthz", "url": "${LAB_URL_OMNIROUTE}"},
+    {"name": "Backup server",    "kind": "backup",     "health": "http://backup-server:8000/",     "url": null}
+  ]
+}

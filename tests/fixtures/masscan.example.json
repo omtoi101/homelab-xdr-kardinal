@@ -1,0 +1,1 @@
+[{"ip": "192.168.1.10", "timestamp": "1785604781", "ports": [{"port": 22, "proto": "tcp", "status": "open"}, {"port": 6379, "proto": "tcp", "status": "open"}, {"port": 4533, "proto": "tcp", "status": "open"}]}]

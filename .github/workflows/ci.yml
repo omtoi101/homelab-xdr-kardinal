@@ -1,0 +1,144 @@
+name: ci
+on:
+  push: {branches: [main]}
+  pull_request: {branches: [main]}
+permissions: {contents: read}
+jobs:
+  core-and-shell-services:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck perl jq restic
+      - run: bash tests/run_tests.sh core
+      - run: bash tests/run_tests.sh tldr
+      - run: bash tests/run_tests.sh gateway
+      - run: bash tests/run_tests.sh backup     # includes claude/
+      - run: bash tests/run_tests.sh dashboard
+      - run: bash tests/run_tests.sh admin
+      - run: bash tests/run_tests.sh hermes-omni
+      - run: bash tests/run_tests.sh mcp
+      - run: bash tests/run_tests.sh cardinal
+      - run: bash tests/run_tests.sh t3code
+      - run: sudo -E env PATH="$PATH" bash tests/run_tests.sh t3code    # shell suites run as root too
+      - run: bash tests/run_tests.sh forgejo
+      - run: bash tests/run_tests.sh xdr        # includes audit/
+      # the unified compose stack (deploy/): static guards + `docker compose config` (runners ship the compose plugin)
+      - run: bash tests/run_tests.sh deploy
+      - name: xdr installers (root, systemctl mocked; throwaway runner)
+        timeout-minutes: 10      # apt on the runner can hang: fail fast instead of holding the job for hours
+        run: sudo LABXDR_INSTALL_TEST=1 bash svc/xdr/tests/install_test.sh
+      - run: shellcheck -S warning install.sh scripts/*.sh tests/run_tests.sh svc/dashboard/tests/*.sh svc/admin/tests/*.sh svc/hermes-omni/*.sh svc/hermes-omni/tests/*.sh svc/mcp/tests/*.sh svc/t3code/t3-sandbox svc/t3code/lab-gh svc/t3code/hexstrike/kali-setup.sh svc/t3code/hermes/seed.sh svc/t3code/hermes/services.d/t3-acp-bridge/run svc/t3code/tests/*.sh svc/forgejo/lab-forgejo svc/forgejo/tests/*.sh deploy/*.sh deploy/tests/*.sh svc/xdr/deploy/*.sh svc/xdr/tests/*.sh
+
+  cve-intel:
+    runs-on: ubuntu-latest
+    env: {GITHUB_TOKEN: ""}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13"}
+      - run: pip install -r svc/cve-intel/requirements.txt -r svc/cve-intel/requirements-dev.txt
+      - run: bash tests/run_tests.sh cve-intel
+      # with cve-intel's requirements present, the core suite also proves bridge watchlist -> cve-intel's own model
+      - run: bash tests/run_tests.sh core
+
+  cve-intel-frontend:
+    # cve-intel's React SPA ships inside its image. CI never built it, which is how frontend/src/lib/ could be missing
+    # from git (never added upstream) without anyone noticing: the image could not build anywhere.
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: svc/cve-intel/frontend}}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: {node-version: "22", cache: npm, cache-dependency-path: svc/cve-intel/frontend/package-lock.json}
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+
+  deploy-stack:
+    # the unified compose stack for real: build the lab images, bring the core + admin panel up, probe every service
+    # and the links between them (dashboard -> labxdr read API, Prometheus -> every target with its bearer file, the
+    # admin panel's settings applied end to end, control through the socket proxy and its allowlist), tear it down;
+    # then build the cve-intel image the `cve` profile uses (SPA included).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash deploy/smoke.sh
+      # the same build the `cve` profile runs (compose `build: ../svc/cve-intel`). Plain `docker build`: compose would
+      # first interpolate the stack's required tokens, which a CI checkout has no .env for.
+      - run: docker build -t cve-intel:ci svc/cve-intel
+
+  e2e:
+    # every service wired together through the spool and the bridge, cve-intel served for real; plus stress + fuzz
+    runs-on: ubuntu-latest
+    env: {GITHUB_TOKEN: ""}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13"}
+      - run: pip install -r svc/cve-intel/requirements.txt
+      - run: bash scripts/e2e.sh --stress
+
+  bridge-python38:
+    # glue is promised to run on Python 3.8+ (stdlib only)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.8"}
+      - run: python -I -m unittest discover -s tests -p 'test_*.py'
+      - name: xdr agent + controller on Python 3.8
+        run: |
+          python -I svc/xdr/tests/test_xdr.py
+          python -I svc/xdr/tests/test_runtime.py
+      - name: dashboard and admin panel on Python 3.8
+        run: |
+          python -I svc/dashboard/tests/test_dashboard.py
+          python -I svc/admin/tests/test_admin.py
+          python -I svc/admin/tests/test_chat.py
+
+  windows-audit:
+    # the desktop (192.168.1.40) is Windows 11: parse AND run lab-audit.ps1 on a real Windows host,
+    # under Windows PowerShell 5.1 (what Windows ships) and PowerShell 7, then feed the sidecar to the bridge
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13"}
+      - name: parse (no syntax errors)
+        shell: powershell
+        run: |
+          $errs = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\svc\xdr\audit\lab-audit.ps1", [ref]$null, [ref]$errs)
+          if ($errs) { $errs | ForEach-Object { Write-Host "$($_.Extent.StartLineNumber): $($_.Message)" }; exit 1 }
+      - name: run + validate (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File svc\xdr\audit\lab-audit.ps1 -OutDir "$env:RUNNER_TEMP\a51" -Llama "none=http://127.0.0.1:9"
+          if ($LASTEXITCODE) { exit 1 }
+          python tests\e2e\check_windows_audit.py "$env:RUNNER_TEMP\a51"
+          if ($LASTEXITCODE) { exit 1 }
+      - name: run + validate (PowerShell 7)
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File svc/xdr/audit/lab-audit.ps1 -OutDir "$env:RUNNER_TEMP/a7" -Llama "none=http://127.0.0.1:9"
+          if ($LASTEXITCODE) { exit 1 }
+          python tests/e2e/check_windows_audit.py "$env:RUNNER_TEMP/a7"
+          if ($LASTEXITCODE) { exit 1 }
+      - name: bridge python on Windows (core suite)
+        run: python -I -m unittest discover -s tests -p 'test_bridge.py'
+      - name: xdr agent on Windows (selftest, stats, install-agent.ps1 parses)
+        shell: powershell
+        run: |
+          $errs = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\svc\xdr\deploy\install-agent.ps1", [ref]$null, [ref]$errs)
+          if ($errs) { $errs | ForEach-Object { Write-Host "$($_.Extent.StartLineNumber): $($_.Message)" }; exit 1 }
+          $d = "$env:RUNNER_TEMP\labagent"; New-Item -ItemType Directory -Force $d | Out-Null
+          Copy-Item svc\xdr\audit\lab-audit.ps1 $d
+          Set-Content -Encoding ascii "$d\agent.json" ('{"controller":"http://127.0.0.1:9","host":"ci-win","secret":"' + ('ab' * 32) + '","state_dir":"' + ($d -replace '\\','/') + '/state","audit_script":"' + ($d -replace '\\','/') + '/lab-audit.ps1"}')
+          python svc\xdr\agent\labagent.py --config "$d\agent.json" selftest
+          if ($LASTEXITCODE) { exit 1 }
+          python svc\xdr\agent\labagent.py --config "$d\agent.json" stats
+          if ($LASTEXITCODE) { exit 1 }
+          # the Windows process view must see processes and services (selftest fails otherwise)
+          python -c "import json,subprocess,sys; out=subprocess.run([sys.executable,r'svc\xdr\agent\labagent.py','--config',r'$d\agent.json','stats'],capture_output=True,text=True).stdout; r=json.loads(out)['runtime']; assert r['procs']>10 and r['services'], r; print('windows runtime:', r['procs'], 'procs', len(r['services']), 'services')"
+          if ($LASTEXITCODE) { exit 1 }

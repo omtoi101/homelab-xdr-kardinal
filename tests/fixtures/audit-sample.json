@@ -1,0 +1,241 @@
+{
+ "collected_at": "2026-11-23T04:27:06Z",
+ "facts": {
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz x4",
+  "docker": "v27.3.1, 2 running / 3 total",
+  "environments": "2 containers running; 0 systemd services; 0 venv/conda/nvm processes; load 0.05 on 4 cores",
+  "gpu": "NVIDIA GeForce GTX 1060 6GB, 6144 MiB, 550.54",
+  "host": "homeserver",
+  "ips": "eth0=192.168.1.10/24 docker0=172.17.0.1/16",
+  "kernel": "6.18.44-fc-v726",
+  "llama": "none running locally",
+  "memory": "15.7G total, 15.1G available, swap 0B",
+  "os": "Ubuntu 24.04.5 LTS",
+  "role": "homeserver (OmniRoute/LiteLLM/WebUI/Hermes)"
+ },
+ "findings": [
+  {
+   "area": "config",
+   "fix": "set true",
+   "id": "999c88c94fd3",
+   "severity": "HIGH",
+   "text": "/home/sam/.env: REQUIRE_API_KEY=false"
+  },
+  {
+   "area": "config",
+   "fix": "set true",
+   "id": "ba8f1e35fae2",
+   "severity": "HIGH",
+   "text": "/home/sam/stack/.env: REQUIRE_API_KEY=false"
+  },
+  {
+   "area": "docker",
+   "fix": "drop privileged; grant only the needed devices/caps",
+   "id": "cfa197eab83d",
+   "severity": "HIGH",
+   "text": "container litellm-proxy runs --privileged"
+  },
+  {
+   "area": "docker",
+   "fix": "set REQUIRE_API_KEY=true",
+   "id": "0c825ab83fe0",
+   "severity": "HIGH",
+   "text": "container omniroute has REQUIRE_API_KEY=false (open gateway)"
+  },
+  {
+   "area": "docker",
+   "fix": "use a socket proxy (tecnativa/docker-socket-proxy) with read-only API",
+   "id": "c6d88c3c4ef5",
+   "severity": "HIGH",
+   "text": "container omniroute mounts docker.sock (= root on the host)"
+  },
+  {
+   "area": "lab",
+   "fix": "bind 127.0.0.1 / the Hermes host only",
+   "id": "a50f6d10938c",
+   "severity": "HIGH",
+   "text": "Port 8888 (HexStrike MCP?) is open on ALL interfaces: it can launch pentest tools for anyone on the LAN"
+  },
+  {
+   "area": "supply-chain",
+   "fix": "rotate EVERY key reachable from that host, rebuild from a clean version",
+   "id": "cd86db8f13bb",
+   "severity": "HIGH",
+   "text": "litellm 1.82.8 in container litellm-proxy is a known-malicious release"
+  },
+  {
+   "area": "docker",
+   "fix": "",
+   "id": "84ca55fbe6fa",
+   "severity": "INFO",
+   "text": "container omniroute has no memory limit"
+  },
+  {
+   "area": "docker",
+   "fix": "",
+   "id": "62416f1de1f8",
+   "severity": "INFO",
+   "text": "container omniroute runs as root (no USER set)"
+  },
+  {
+   "area": "docker",
+   "fix": "pin tags/digests so updates are deliberate",
+   "id": "fcdfa6d3501a",
+   "severity": "INFO",
+   "text": "container omniroute uses an unpinned image (diegosouzapw/omniroute:latest)"
+  },
+  {
+   "area": "gpu",
+   "fix": "nvidia-persistenced",
+   "id": "23d441755d07",
+   "severity": "INFO",
+   "text": "NVIDIA persistence mode off (cold-start latency after idle)"
+  },
+  {
+   "area": "hermes",
+   "fix": "set model.context_length to the real -c of the target",
+   "id": "6db6d562186d",
+   "severity": "INFO",
+   "text": "No explicit context_length in Hermes config (Hermes needs >=64K; workers are 16K/32K/40K)"
+  },
+  {
+   "area": "secrets",
+   "fix": "",
+   "id": "f8ca04fc4b37",
+   "severity": "INFO",
+   "text": "/home/sam/.env holds 2 secret-valued variables (names listed in report, values never)"
+  },
+  {
+   "area": "secrets",
+   "fix": "",
+   "id": "299060da918f",
+   "severity": "INFO",
+   "text": "/home/sam/hook.env holds 1 secret-valued variables (names listed in report, values never)"
+  },
+  {
+   "area": "perms",
+   "fix": "chmod 600 /home/admin/omniroute/.env",
+   "id": "2456cf43de1a",
+   "severity": "MED",
+   "text": "/home/admin/omniroute/.env is readable by group/other (mode 644)"
+  },
+  {
+   "area": "ssh",
+   "fix": "set PasswordAuthentication no after confirming key login",
+   "id": "d717cb24057e",
+   "severity": "MED",
+   "text": "sshd PasswordAuthentication is enabled"
+  },
+  {
+   "area": "updates",
+   "fix": "apt update && apt upgrade",
+   "id": "a3ca3953afbe",
+   "severity": "MED",
+   "text": "3 pending security package updates"
+  }
+ ],
+ "host": "homeserver",
+ "listeners": [
+  {
+   "port": 22,
+   "process": "sshd",
+   "proto": "tcp",
+   "scope": "ALL-IFACES"
+  },
+  {
+   "port": 6379,
+   "process": "redis",
+   "proto": "tcp",
+   "scope": "loopback"
+  },
+  {
+   "port": 20128,
+   "process": "docker-proxy",
+   "proto": "tcp",
+   "scope": "lan:192.168.1.10"
+  },
+  {
+   "port": 4000,
+   "process": "docker-proxy",
+   "proto": "tcp",
+   "scope": "ALL-IFACES"
+  }
+ ],
+ "privilege": "running as root",
+ "schema": "lab.audit/1",
+ "software": [
+  {
+   "kind": "os",
+   "name": "linux kernel",
+   "source": "uname",
+   "version": "6.18.44"
+  },
+  {
+   "kind": "os",
+   "name": "ubuntu",
+   "source": "os-release",
+   "version": "24.04"
+  },
+  {
+   "kind": "package",
+   "name": "litellm",
+   "source": "pip",
+   "version": ""
+  },
+  {
+   "kind": "package",
+   "name": "omniroute",
+   "source": "Up 2 days\t0.0.0.0:20128->20128\tdocker-image:omniroute\tdiegosouzapw/omniroute:latest\tUp 2 days\t0.0.0.0:20128->20128",
+   "version": "latest"
+  },
+  {
+   "kind": "product",
+   "name": "docker engine",
+   "source": "docker",
+   "version": "27.3.1, 2 running / 3 total"
+  },
+  {
+   "kind": "product",
+   "name": "llama.cpp",
+   "source": "llama-server-props",
+   "version": "b9999"
+  },
+  {
+   "kind": "product",
+   "name": "node.js",
+   "source": "node",
+   "version": "22.23.5"
+  },
+  {
+   "kind": "product",
+   "name": "openssl",
+   "source": "openssl",
+   "version": "3.0.13"
+  },
+  {
+   "kind": "product",
+   "name": "python",
+   "source": "python3",
+   "version": "3.13.18"
+  },
+  {
+   "kind": "product",
+   "name": "docker engine",
+   "source": "docker",
+   "version": "27.3.1"
+  },
+  {
+   "kind": "application",
+   "name": "omniroute",
+   "source": "docker-image",
+   "version": "latest"
+  },
+  {
+   "kind": "package",
+   "name": "litellm",
+   "source": "pip",
+   "version": "1.78.0"
+  }
+ ],
+ "tool": "lab-audit 1.1"
+}

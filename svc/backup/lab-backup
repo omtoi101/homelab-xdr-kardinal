@@ -1,0 +1,431 @@
+#!/usr/bin/env bash
+#
+# lab-backup — the scheduled backups the lab can switch on per host (admin panel -> your approval -> the XDR agent
+# installs a systemd timer that runs this as the host's user). Every mode stores into restic (encrypted,
+# deduplicated, incremental), normally the stack's rest-server, whose data sits on the fileserver.
+#
+#   lab-backup claude            Claude Code only: settings, skills, agents, plugin manifests, MCP config, CLAUDE.md,
+#                                project memory (~/.claude/projects/*/memory) and ~/.basic-memory. Secrets redacted.
+#   lab-backup full              the whole $HOME (minus caches, package-manager trees and model weights: config/full.exclude)
+#   lab-backup desktop           desktop look-and-feel sync. On the source host (LAB_BACKUP_DESKTOP_ROLE=publish) it
+#                                publishes config/desktop-sync.conf's files; on a client (=sync) it fetches the published
+#                                set, only if its sha256 is the one the source's agent reported to the controller, and
+#                                applies the parts its user picked in lab-desktop (nothing before the first pick).
+#   lab-backup sync              home folder sync across every host with sync on: merges each other host's set (only
+#                                the one whose sha256 its agent reported), then publishes this host's. Never deletes;
+#                                a file both sides changed keeps both versions (lib/home_sync.py). Folders and excludes
+#                                come from LAB_BACKUP_OPTIONS (the console: Backups -> What's included).
+#   lab-backup status            print the last result of every mode (from the state dir)
+#   --dry-run                    show what would run; touch nothing
+#
+# Environment (the agent writes it to a root-only EnvironmentFile; nothing here is ever printed):
+#   RESTIC_REPOSITORY, RESTIC_PASSWORD           this host's own repository (claude, full)
+#   LAB_BACKUP_DESKTOP_REPOSITORY, LAB_BACKUP_DESKTOP_PASSWORD   the shared desktop-profile repository
+#   LAB_BACKUP_DESKTOP_ROLE (publish|sync), LAB_BACKUP_DESKTOP_SOURCE (host), LAB_BACKUP_DESKTOP_EXPECTED (file)
+#   LAB_BACKUP_SYNC_EXPECTED (file: the peers' verified hashes), LAB_BACKUP_OPTIONS (file, from the agent: retention
+#     "keep": [daily, weekly, monthly], full "exclude" extras, sync "paths" / "exclude" / "max_mb")
+#   LAB_BACKUP_HOST_NAME (default: the short hostname; the agent sets it to the name it enrolled as)
+#   LAB_BACKUP_STATE (default ~/.local/state/lab-backup), LAB_BACKUP_KEEP ("daily weekly monthly", default "14 8 12")
+#   LAB_SPOOL (optional): one lab.event/1 backup.completed / backup.failed per run, counts only
+#
+# Exit status: 0 ok, 1 the backup failed, 2 usage / configuration error. The last result of each mode is written to
+# $LAB_BACKUP_STATE/<mode>.json, which the XDR agent reads and reports (status shows on the dashboard).
+set -euo pipefail
+umask 077
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+LIB_DIR="$SCRIPT_DIR/lib"
+CONFIG_DIR="$SCRIPT_DIR/config"
+CLAUDE_DIR="$SCRIPT_DIR/claude"
+MODE="${1:-}"; shift || true
+DRY_RUN=0
+for a in "$@"; do
+  case "$a" in
+    --dry-run) DRY_RUN=1 ;;
+    -h|--help) sed -n '3,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "lab-backup: unknown option: $a" >&2; exit 2 ;;
+  esac
+done
+case "$MODE" in
+  claude|full|desktop|sync|status) ;;
+  -h|--help|"") sed -n '3,32p' "$0" | sed 's/^# \{0,1\}//'; [[ -n "$MODE" ]] && exit 0 || exit 2 ;;
+  *) echo "lab-backup: unknown mode '$MODE' (claude, full, desktop, sync, status)" >&2; exit 2 ;;
+esac
+
+STATE="${LAB_BACKUP_STATE:-$HOME/.local/state/lab-backup}"
+HOST="${LAB_BACKUP_HOST_NAME:-$(hostname -s 2>/dev/null || uname -n)}"; HOST="${HOST%%.*}"; HOST="${HOST,,}"
+[[ "$HOST" =~ ^[a-z0-9][a-z0-9_.-]{0,62}$ ]] || { echo "lab-backup: bad host name" >&2; exit 2; }
+read -r KEEP_D KEEP_W KEEP_M <<<"${LAB_BACKUP_KEEP:-14 8 12}"
+OPTS="${LAB_BACKUP_OPTIONS:-}"
+if [[ -n "$OPTS" && -r "$OPTS" ]]; then      # retention from the console, if it set one (whole numbers 0-1000 only)
+  keep="$(python3 -c 'import json,sys; k=json.load(open(sys.argv[1])).get("keep")
+ok=isinstance(k,list) and len(k)==3 and all(type(x) is int and 0<=x<=1000 for x in k)
+print(*k) if ok else sys.exit(1)' "$OPTS" 2>/dev/null)" && read -r KEEP_D KEEP_W KEEP_M <<<"$keep"
+fi
+log() { printf 'lab-backup %s: %s\n' "$MODE" "$*" >&2; }
+die() { log "$*"; exit 2; }
+
+if [[ "$MODE" == status ]]; then
+  for m in claude full desktop sync; do
+    [[ -f "$STATE/$m.json" ]] && { printf '%-8s ' "$m"; cat "$STATE/$m.json"; echo; }
+  done
+  exit 0
+fi
+
+mkdir -p "$STATE"
+command -v restic >/dev/null || die "restic is not installed (apt install restic / pacman -S restic)"
+command -v python3 >/dev/null || die "python3 is required"
+
+# ---- result bookkeeping: one JSON per mode, written on every exit (ok or not), atomically ------------------------
+RESULT_SNAPSHOT=""; RESULT_FILES=0; RESULT_BYTES=0; RESULT_SHA=""; RESULT_NOTE=""; STARTED=$(date +%s)
+finish() {
+  local rc=$?
+  [[ "$DRY_RUN" == 1 ]] && return 0
+  python3 - "$STATE/$MODE.json" "$MODE" "$rc" "$STARTED" "$RESULT_SNAPSHOT" "$RESULT_FILES" "$RESULT_BYTES" "$RESULT_SHA" "$RESULT_NOTE" "${LAB_BACKUP_DESKTOP_ROLE:-}" <<'EOF' || true
+import json, os, sys, time
+path, mode, rc, started, snap, files, nbytes, sha, note, role = sys.argv[1:]
+num = lambda x: int(x) if str(x).isdigit() else 0
+doc = {"mode": mode, "ok": rc == "0", "exit": int(rc), "time": int(time.time()), "duration": int(time.time()) - num(started),
+       "snapshot": snap[:16], "files": num(files), "bytes": num(nbytes), "note": note[:200]}
+if mode == "desktop":
+    doc["role"] = role
+if mode in ("desktop", "sync") and sha:
+    doc["sha256"] = sha
+tmp = path + ".tmp"
+with open(tmp, "w") as fh:
+    json.dump(doc, fh)
+os.chmod(tmp, 0o644)          # the agent (root) reads it; it holds counts and a hash, never a path or a secret
+os.replace(tmp, path)
+EOF
+  if [[ -n "${LAB_SPOOL:-}" ]]; then
+    local typ=backup.completed; [[ "$rc" -eq 0 ]] || typ=backup.failed
+    python3 "$LIB_DIR/emit_event.py" "$typ" --subject "lab-backup-$MODE" "action=lab-backup-$MODE" "exit_code=$rc" \
+      "files=$RESULT_FILES" "bytes=$RESULT_BYTES" || true
+  fi
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+run() { if [[ "$DRY_RUN" == 1 ]]; then log "would run: $*"; else "$@"; fi; }
+
+# restic with this host's repository, or the desktop one (rd ...). Credentials only ever come from the environment.
+r()  { restic --quiet "$@"; }
+rd() { RESTIC_REPOSITORY="${LAB_BACKUP_DESKTOP_REPOSITORY:?no desktop repository configured}" \
+       RESTIC_PASSWORD="${LAB_BACKUP_DESKTOP_PASSWORD:?no desktop repository password}" restic --quiet "$@"; }
+ensure_repo() {   # init the repository on first use (rest-server creates the path for this host's user)
+  [[ "$DRY_RUN" == 1 ]] && return 0
+  "$@" cat config >/dev/null 2>&1 && return 0
+  log "initialising the repository"
+  "$@" init >/dev/null
+}
+summary() {       # parse `restic backup --json`'s summary line into RESULT_*
+  local line; line="$(grep '"message_type":"summary"' "$1" | tail -1 || true)"
+  [[ -n "$line" ]] || return 0
+  eval "$(python3 -c '
+import json, sys, shlex
+d = json.loads(sys.argv[1])
+print("RESULT_SNAPSHOT=" + shlex.quote(str(d.get("snapshot_id", ""))[:16]))
+print("RESULT_FILES=" + str(int(d.get("total_files_processed", 0))))
+print("RESULT_BYTES=" + str(int(d.get("total_bytes_processed", 0))))' "$line")"
+}
+retention() {     # keep N daily / weekly / monthly per mode; prune once a week (it is the slow part)
+  local tag=$1; shift
+  local prune=(); [[ "$(date +%u)" == 7 ]] && prune=(--prune)
+  run "$@" forget --tag "$tag" --host "$HOST" --keep-daily "$KEEP_D" --keep-weekly "$KEEP_W" --keep-monthly "$KEEP_M" "${prune[@]}" >/dev/null
+}
+
+# ---- claude ---------------------------------------------------------------------------------------------------------
+if [[ "$MODE" == claude ]]; then
+  [[ -n "${RESTIC_REPOSITORY:-}" && -n "${RESTIC_PASSWORD:-}${RESTIC_PASSWORD_FILE:-}" ]] || die "RESTIC_REPOSITORY / RESTIC_PASSWORD are not set"
+  stage="$STATE/stage/claude"      # a stable path: restic dedupes by content either way, but diffs read better
+  rm -rf "$stage"; mkdir -p "$stage"
+  if [[ "$DRY_RUN" == 1 ]]; then bash "$CLAUDE_DIR/backup.sh" --claude-only --dry-run; exit 0; fi
+  # the snapshot tool's own event would double this run's: the runner emits the one event
+  LAB_SPOOL="" bash "$CLAUDE_DIR/backup.sh" --claude-only --no-tar --quiet --label lab --out "$stage" >/dev/null
+  snap="$(find "$stage" -mindepth 1 -maxdepth 1 -type d | head -1)"
+  [[ -n "$snap" ]] || { RESULT_NOTE="the snapshot tool wrote nothing"; exit 1; }
+  mv "$snap" "$stage/claude"      # same path every run
+  ensure_repo r
+  out="$STATE/stage/claude.json"
+  r backup --json --tag lab-claude --host "$HOST" "$stage/claude" > "$out"
+  summary "$out"; rm -f "$out"
+  retention lab-claude r
+  rm -rf "$stage"
+  log "ok: snapshot $RESULT_SNAPSHOT, $RESULT_FILES files"
+  exit 0
+fi
+
+# ---- full -----------------------------------------------------------------------------------------------------------
+if [[ "$MODE" == full ]]; then
+  [[ -n "${RESTIC_REPOSITORY:-}" && -n "${RESTIC_PASSWORD:-}${RESTIC_PASSWORD_FILE:-}" ]] || die "RESTIC_REPOSITORY / RESTIC_PASSWORD are not set"
+  excl="$STATE/full.exclude"
+  sed "s#\${HOME}#$HOME#g" "$CONFIG_DIR/full.exclude" | grep -vE '^[[:space:]]*(#|$)' > "$excl"
+  [[ -f "$HOME/.config/lab-backup/exclude" ]] && grep -vE '^[[:space:]]*(#|$)' "$HOME/.config/lab-backup/exclude" >> "$excl"
+  if [[ -n "$OPTS" && -r "$OPTS" ]]; then    # the console's extra excludes: a name matches anywhere, a path is under $HOME
+    python3 - "$OPTS" "$HOME" >> "$excl" <<'EOF' || true
+import json, re, sys
+for p in (json.load(open(sys.argv[1])).get("exclude") or [])[:64]:
+    p = str(p).strip()
+    if p and len(p) <= 200 and re.fullmatch(r"[A-Za-z0-9 ._+@,()&'*?~\[\]/-]+", p) and ".." not in p.split("/"):
+        print(sys.argv[2] + "/" + p.strip("/") if "/" in p.strip("/") or p.startswith("/") else p)
+EOF
+  fi
+  if [[ "$DRY_RUN" == 1 ]]; then log "would back up $HOME excluding:"; sed 's/^/  /' "$excl" >&2; exit 0; fi
+  ensure_repo r
+  out="$STATE/full-run.json"
+  r backup --json --tag lab-full --host "$HOST" --one-file-system --exclude-caches --exclude-file "$excl" "$HOME" > "$out" || {
+    rc=$?
+    # 3 = some files could not be read (snapshot still written): a warning, not a failure
+    [[ "$rc" -eq 3 ]] || { rm -f "$out"; RESULT_NOTE="restic backup exited $rc"; exit 1; }
+    RESULT_NOTE="some files could not be read"
+  }
+  summary "$out"; rm -f "$out"
+  retention lab-full r
+  log "ok: snapshot $RESULT_SNAPSHOT, $RESULT_FILES files"
+  exit 0
+fi
+
+# ---- sync -----------------------------------------------------------------------------------------------------------
+if [[ "$MODE" == sync ]]; then
+  [[ -n "$OPTS" && -r "$OPTS" ]] || die "LAB_BACKUP_OPTIONS (the sync folders) is not set"
+  expected_file="${LAB_BACKUP_SYNC_EXPECTED:-/var/lib/lab-backup/sync-expected.json}"
+  stage="$STATE/stage/sync"
+  rm -rf "$stage"; mkdir -p "$stage"
+  export LAB_BACKUP_HOST="$HOST"
+  merged_file="$STATE/sync-merged.json"           # {peer: the sha256 of its set merged last}
+  published_file="$STATE/sync-published.json"     # {digest of this host's set, sha256 of the archive published}
+  # the peers: hashes each peer's own agent reported, passed on by the controller; anything else is never applied
+  mapfile -t peers < <(python3 - "$expected_file" "$HOST" "$merged_file" <<'EOF'
+import json, re, sys
+def rd(p):
+    try:
+        d = json.load(open(p))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+d, done = rd(sys.argv[1]), rd(sys.argv[3])
+for h, s in sorted((d.get("peers") or {}).items()):
+    if re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,62}", h) and h != sys.argv[2] and re.fullmatch(r"[0-9a-f]{64}", str(s)):
+        print(h, s, "done" if done.get(h) == s else "new")
+EOF
+)
+  if [[ "$DRY_RUN" == 1 ]]; then
+    for line in "${peers[@]}"; do log "peer: $line"; done
+    log "would publish: $(python3 -c 'import json,sys; print(", ".join(json.load(open(sys.argv[1])).get("paths") or []))' "$OPTS")"
+    rm -rf "$stage"; exit 0
+  fi
+  ensure_repo rd
+  taken=0; updated=0; conflicts=0; merged=0; failed=()
+  for line in "${peers[@]}"; do
+    read -r peer want state <<<"$line"
+    [[ "$state" == new ]] || continue
+    tb="$stage/$peer.tar"
+    if ! rd dump --tag "sha-${want:0:16}" --host "$peer" latest /sync.tar > "$tb"; then failed+=("$peer: not fetched"); rm -f "$tb"; continue; fi
+    got="$(sha256sum "$tb" | cut -d' ' -f1)"
+    [[ "$got" == "$want" ]] || { failed+=("$peer: sha256 mismatch, refused"); rm -f "$tb"; continue; }
+    python3 "$LIB_DIR/home_sync.py" check "$tb" "$OPTS" || { failed+=("$peer: unsafe entry, refused"); rm -f "$tb"; continue; }
+    res="$(python3 "$LIB_DIR/home_sync.py" merge "$HOME" "$tb" "$peer" "$OPTS" "$STATE")" || { failed+=("$peer: merge failed"); rm -f "$tb"; continue; }
+    rm -f "$tb"
+    read -r a b c < <(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("taken",0), d.get("updated",0), d.get("conflicts",0))' "$res")
+    taken=$((taken + a)); updated=$((updated + b)); conflicts=$((conflicts + c)); merged=$((merged + 1))
+    python3 - "$merged_file" "$peer" "$want" <<'EOF'
+import json, os, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    d = {}
+d[sys.argv[2]] = sys.argv[3]
+open(sys.argv[1] + ".tmp", "w").write(json.dumps(d))
+os.replace(sys.argv[1] + ".tmp", sys.argv[1])
+EOF
+  done
+  # then publish this host's set, so what it just took goes on to the others too
+  tb="$stage/sync.tar"
+  if ! res="$(python3 "$LIB_DIR/home_sync.py" pack "$HOME" "$OPTS" "$tb" "$STATE")"; then
+    RESULT_NOTE="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("error","packing failed"))' "$res" 2>/dev/null || echo packing failed)"
+    rm -rf "$stage"; exit 1
+  fi
+  read -r RESULT_FILES RESULT_BYTES digest < <(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["files"], d["bytes"], d["digest"])' "$res")
+  read -r last_digest last_sha < <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["digest"], d["sha256"])' "$published_file" 2>/dev/null || echo "- -")
+  if [[ "$digest" == "$last_digest" && "$last_sha" =~ ^[0-9a-f]{64}$ ]]; then
+    RESULT_SHA="$last_sha"                        # unchanged: the published set stands (no new snapshot)
+  else
+    RESULT_SHA="$(sha256sum "$tb" | cut -d' ' -f1)"
+    out="$stage/run.json"
+    rd backup --json --tag lab-sync --tag "sha-${RESULT_SHA:0:16}" --host "$HOST" --stdin --stdin-filename sync.tar < "$tb" > "$out"
+    summary "$out"
+    read -r RESULT_FILES RESULT_BYTES digest < <(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["files"], d["bytes"], d["digest"])' "$res")
+    printf '{"digest": "%s", "sha256": "%s"}\n' "$digest" "$RESULT_SHA" > "$published_file"
+    prune=(); [[ "$(date +%u)" == 7 ]] && prune=(--prune)
+    rd forget --tag lab-sync --host "$HOST" --keep-last 3 "${prune[@]}" >/dev/null || true
+  fi
+  python3 "$LIB_DIR/home_sync.py" finish "$HOME" "$OPTS" "$STATE"
+  rm -rf "$stage"
+  RESULT_NOTE="merged $merged peer(s): $taken new, $updated updated, $conflicts conflict(s) kept as copies"
+  if (( ${#failed[@]} )); then RESULT_NOTE="$RESULT_NOTE; ${failed[*]}"; log "$RESULT_NOTE"; exit 1; fi
+  log "ok: $RESULT_NOTE; published $RESULT_FILES file(s), sha256 ${RESULT_SHA:0:16}"
+  exit 0
+fi
+
+# ---- desktop --------------------------------------------------------------------------------------------------------
+ROLE="${LAB_BACKUP_DESKTOP_ROLE:-}"
+[[ "$ROLE" == publish || "$ROLE" == sync ]] || die "LAB_BACKUP_DESKTOP_ROLE must be publish or sync"
+stage="$STATE/stage/desktop"
+rm -rf "$stage"; mkdir -p "$stage"
+cleanup_stage() { rm -rf "$stage"; }
+
+if [[ "$ROLE" == publish ]]; then
+  list="$stage/list"
+  : > "$list"
+  while IFS= read -r p; do
+    p="${p%%#*}"; p="$(printf '%s' "$p" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')"
+    [[ -n "$p" ]] || continue
+    [[ "$p" != /* && "$p" != *..* ]] || { log "skipping unsafe path in desktop-sync.conf: $p"; continue; }
+    [[ -e "$HOME/$p" ]] && printf '%s\n' "$p" >> "$list"
+  done < "$CONFIG_DIR/desktop-sync.conf"
+  [[ -s "$list" ]] || { RESULT_NOTE="none of desktop-sync.conf's paths exist here"; exit 1; }
+  if [[ "$DRY_RUN" == 1 ]]; then log "would publish:"; sed 's/^/  /' "$list" >&2; cleanup_stage; exit 0; fi
+  # copy, redact credential-shaped values in text files, record the source home so clients can remap paths
+  mkdir -p "$stage/tree"
+  ( cd "$HOME" && tar -cf - --files-from "$list" ) | ( cd "$stage/tree" && tar -xf - )
+  # links leave as data (a client refuses any link in the set): see lib/desktop_set.py convert_links
+  links_log="$(python3 "$LIB_DIR/desktop_set.py" links "$HOME" "$stage/tree")" \
+    || { RESULT_NOTE="could not convert the links in the desktop set"; cleanup_stage; exit 1; }
+  [[ -z "$links_log" ]] || printf '%s\n' "$links_log" | sed 's/^/  /' >&2
+  # i3's config lives at ~/.i3 on some distros (older Manjaro) and ~/.config/i3 on others (CachyOS, modern default).
+  # Publish it at BOTH standard locations so the look lands where the target host's i3 actually reads it, whichever
+  # layout that host uses. Only one exists on the source, so this mirrors it; it never overwrites an existing one.
+  if [[ -d "$stage/tree/.i3" && ! -e "$stage/tree/.config/i3" ]]; then
+    mkdir -p "$stage/tree/.config/i3" && cp -a "$stage/tree/.i3/." "$stage/tree/.config/i3/"
+  elif [[ -d "$stage/tree/.config/i3" && ! -e "$stage/tree/.i3" ]]; then
+    mkdir -p "$stage/tree/.i3" && cp -a "$stage/tree/.config/i3/." "$stage/tree/.i3/"
+  fi
+  # The fileserver mount line(s), credentials stripped, so every client can install the same mount by hand. Never
+  # synced with a password (fstab_export drops username=/password=; the redactor below is a second net), and never
+  # auto-mounted: the agent has no root. LAB_BACKUP_FSTAB_FILE/_MATCH override the source and which lines (tests).
+  fstab_src="${LAB_BACKUP_FSTAB_FILE:-/etc/fstab}"
+  if [[ -r "$fstab_src" ]]; then
+    mkdir -p "$stage/tree/.config/lab"
+    fst="$stage/tree/.config/lab/fileserver.fstab"
+    if python3 "$LIB_DIR/fstab_export.py" "$fstab_src" ${LAB_BACKUP_FSTAB_MATCH:+"$LAB_BACKUP_FSTAB_MATCH"} > "$fst" 2>/dev/null && [[ -s "$fst" ]]; then :; else rm -f "$fst"; rmdir "$stage/tree/.config/lab" 2>/dev/null || true; fi
+  fi
+  # Natural scrolling on every synced device: a tiny libinput autostart carried in the set, plus an exec_always in the
+  # i3 config(s) so every client runs it at start/reload. Home-scoped (the sync has no root), idempotent, and marked so
+  # it is easy to find or remove. Only the published copy is touched; the source host's own config is left alone.
+  mkdir -p "$stage/tree/.config/lab"
+  cat > "$stage/tree/.config/lab/natural-scroll.sh" <<'NS'
+#!/bin/sh
+# Reverse (natural) scroll direction on every pointer/touchpad that supports it (X11/libinput).
+# Delivered by lab-backup desktop sync; needs the xinput package (desktop-deps.sh installs it).
+for id in $(xinput list --id-only 2>/dev/null); do
+  xinput set-prop "$id" "libinput Natural Scrolling Enabled" 1 2>/dev/null || true
+done
+NS
+  chmod 0755 "$stage/tree/.config/lab/natural-scroll.sh"
+  for cfg in "$stage/tree/.config/i3/config" "$stage/tree/.i3/config"; do
+    [[ -f "$cfg" ]] || continue
+    grep -q '# \[lab-desktop\] natural scrolling' "$cfg" || \
+      printf '\n# [lab-desktop] natural scrolling on every synced device (managed by lab-backup desktop sync)\nexec_always --no-startup-id $HOME/.config/lab/natural-scroll.sh\n' >> "$cfg"
+  done
+  # The ~/.local/bin scripts those configs run (and only those): without them a synced i3 config calls programs the
+  # client does not have. Before the redactor, so they are redacted like everything else.
+  scripts="$(python3 "$LIB_DIR/desktop_set.py" scripts "$HOME" "$stage/tree")" \
+    || { RESULT_NOTE="could not collect the scripts the desktop configs run"; cleanup_stage; exit 1; }
+  [[ -z "$scripts" ]] || log "scripts the configs run: $(printf '%s' "$scripts" | tr '\n' ' ')"
+  # (-size -1M would mean "empty": find rounds sizes up to whole units.) The redactor's "# [claude_backup]" banner is
+  # dropped: '#' is not a comment in every config format (GTK CSS).
+  find "$stage/tree" -type f -size -1024k -print0 | while IFS= read -r -d '' f; do
+    if grep -Iq . "$f" 2>/dev/null; then
+      if python3 "$LIB_DIR/redact.py" "$f" 2>/dev/null | grep -v '^# \[claude_backup\]' > "$f.r"; then chmod --reference="$f" "$f.r" 2>/dev/null || true; mv "$f.r" "$f"; else rm -f "$f.r"; fi
+    fi
+  done
+  # A redacted credential or this host's own LAB_BACKUP_* settings must not override the client's: make them no-ops
+  for rel in .bashrc .bash_aliases; do
+    [[ -f "$stage/tree/$rel" && ! -L "$stage/tree/$rel" ]] || continue
+    python3 "$LIB_DIR/desktop_set.py" shell-env "$stage/tree/$rel" \
+      || { RESULT_NOTE="could not clean $rel for the clients"; cleanup_stage; exit 1; }
+  done
+  python3 - "$HOME" "$HOST" "${LAB_DESKTOP_OS_RELEASE:-/etc/os-release}" > "$stage/tree/.lab-desktop-meta.json" <<'EOF'
+import json, sys
+home, host, osr = sys.argv[1:]
+vals = {}
+try:
+    for line in open(osr, encoding="utf-8"):
+        k, _, v = line.strip().partition("=")
+        vals[k] = v.strip("\"'")
+except OSError:
+    pass
+print(json.dumps({"home": home, "host": host, "os": (vals.get("NAME") or vals.get("ID") or "")[:64]}))
+EOF
+  tarball="$stage/desktop.tar"
+  ( cd "$stage/tree" && tar --sort=name --owner=0 --group=0 --numeric-owner -cf "$tarball" . )
+  size=$(stat -c %s "$tarball")
+  (( size <= 512 * 1024 * 1024 )) || { RESULT_NOTE="the desktop set is over 512 MB: trim desktop-sync.conf"; cleanup_stage; exit 1; }
+  RESULT_SHA="$(sha256sum "$tarball" | cut -d' ' -f1)"
+  ensure_repo rd
+  out="$stage/run.json"
+  # through stdin, so the set is always /desktop.tar in the snapshot, whatever this host's paths are
+  rd backup --json --tag lab-desktop --tag "sha-${RESULT_SHA:0:16}" --host "$HOST" --stdin --stdin-filename desktop.tar < "$tarball" > "$out"
+  summary "$out"
+  RESULT_FILES=$(tar -tf "$tarball" | grep -vc '/$' || true)
+  retention lab-desktop rd
+  cleanup_stage
+  log "ok: published $RESULT_FILES files, sha256 ${RESULT_SHA:0:16}"
+  exit 0
+fi
+
+# sync: fetch the set whose hash the source's agent reported (through the controller), verify it, then apply it
+src="${LAB_BACKUP_DESKTOP_SOURCE:-}"
+[[ "$src" =~ ^[a-z0-9][a-z0-9_.-]{0,62}$ ]] || die "LAB_BACKUP_DESKTOP_SOURCE is not a host name"
+expected_file="${LAB_BACKUP_DESKTOP_EXPECTED:-/var/lib/labagent/backup/desktop-expected.json}"
+want="$(python3 -c 'import json,sys,re; d=json.load(open(sys.argv[1])); h=str(d.get("sha256","")); s=str(d.get("source",""));
+sys.exit(1) if not re.fullmatch(r"[0-9a-f]{64}", h) or s != sys.argv[2] else print(h)' "$expected_file" "$src" 2>/dev/null)" || {
+  RESULT_NOTE="no verified desktop set from $src yet (it has not published, or the controller has not passed its hash on)"; cleanup_stage; exit 1; }
+if [[ "$DRY_RUN" == 1 ]]; then log "would apply $src's desktop set ${want:0:16} to $HOME"; cleanup_stage; exit 0; fi
+tarball="$stage/desktop.tar"
+rd dump --tag "sha-${want:0:16}" --host "$src" latest /desktop.tar > "$tarball" \
+  || { RESULT_NOTE="could not fetch $src's desktop set ${want:0:16}"; cleanup_stage; exit 1; }
+got="$(sha256sum "$tarball" | cut -d' ' -f1)"
+[[ "$got" == "$want" ]] || { RESULT_NOTE="sha256 mismatch: refusing to apply (expected ${want:0:16}, got ${got:0:16})"; cleanup_stage; exit 1; }
+RESULT_SHA="$got"
+# the archive is verified, but it is still parsed defensively: no absolute paths, no "..", no links, no devices
+python3 "$LIB_DIR/desktop_client.py" check "$tarball" > /dev/null \
+  || { RESULT_NOTE="unsafe entry in the desktop set (absolute, .., link or device): refusing"; cleanup_stage; exit 1; }
+# keep it as the pending set: the user picks its features in lab-desktop (nothing applies before the first pick), and
+# from then on the timer applies their pick on its own (lib/desktop_client.py auto)
+pend="$STATE/desktop-pending"; mkdir -p "$pend"
+mv -f -- "$tarball" "$pend/desktop.tar.new" && mv -f -- "$pend/desktop.tar.new" "$pend/desktop.tar"
+python3 - "$pend/pending.json" "$got" "$src" <<'EOF'
+import json, os, sys, time
+path, sha, src = sys.argv[1:]
+old = {}
+try:
+    old = json.load(open(path))
+except (OSError, ValueError):
+    pass
+doc = {"sha256": sha, "source": src, "time": int(time.time())}
+if old.get("sha256") == sha:                       # the same set again: keep what was already said and done about it
+    doc.update({k: old[k] for k in ("notified", "applied") if k in old})
+with open(path + ".tmp", "w") as fh:
+    json.dump(doc, fh)
+os.replace(path + ".tmp", path)
+EOF
+# `lab-desktop` on this user's PATH (a launcher into this bundle; a file of the user's own is never replaced)
+launcher="$HOME/.local/bin/lab-desktop"
+if [[ ! -e "$launcher" && ! -L "$launcher" ]] || grep -q '^# lab-desktop launcher' "$launcher" 2>/dev/null; then
+  mkdir -p "$HOME/.local/bin"
+  printf '#!/bin/sh\n# lab-desktop launcher (written by lab-backup desktop sync): pick what the synced desktop look applies\nexec python3 %q "$@"\n' \
+    "$SCRIPT_DIR/lab-desktop" > "$launcher.lab-new" && chmod 0755 "$launcher.lab-new" && mv -f -- "$launcher.lab-new" "$launcher"
+fi
+res="$(python3 "$LIB_DIR/desktop_client.py" auto "$STATE" "$HOME")" || true
+IFS=$'\t' read -r RESULT_FILES RESULT_NOTE < <(python3 -c 'import json,sys
+try:
+    d = json.loads(sys.argv[1])
+except ValueError:
+    d = {"files": 0, "note": "could not apply the desktop set"}
+print(int(d.get("files", 0)), str(d.get("note", "")).replace("\n", " ").replace("\t", " "), sep="\t")' "$res")
+cleanup_stage
+if ! python3 -c 'import json,sys; sys.exit(0 if json.loads(sys.argv[1]).get("ok") else 1)' "$res" 2>/dev/null; then log "$RESULT_NOTE"; exit 1; fi
+log "ok: $RESULT_NOTE"
+exit 0

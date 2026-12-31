@@ -1,0 +1,1840 @@
+{
+ "title": "Lab activity",
+ "uid": "lab-activity",
+ "tags": [
+  "lab",
+  "xdr",
+  "activity"
+ ],
+ "timezone": "browser",
+ "schemaVersion": 39,
+ "version": 1,
+ "refresh": "1m",
+ "time": {
+  "from": "now-24h",
+  "to": "now"
+ },
+ "editable": false,
+ "panels": [
+  {
+   "type": "row",
+   "title": "Activity log (everything that happened, newest first)",
+   "id": 1,
+   "gridPos": {
+    "h": 1,
+    "w": 24,
+    "x": 0,
+    "y": 0
+   },
+   "collapsed": false,
+   "panels": []
+  },
+  {
+   "type": "logs",
+   "title": "Activity: agents, audits, findings, detections, containers, units, OOM, approvals, actions",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "{job=\"labxdr\", host=~\"$host\"} |~ \"(?i)$search\"",
+     "datasource": {
+      "type": "loki",
+      "uid": "lab-loki"
+     }
+    }
+   ],
+   "options": {
+    "showTime": true,
+    "wrapLogMessage": true,
+    "sortOrder": "Descending",
+    "enableLogDetails": true,
+    "dedupStrategy": "none",
+    "prettifyLogMessage": false,
+    "showLabels": false,
+    "showCommonLabels": false
+   },
+   "id": 2,
+   "datasource": {
+    "type": "loki",
+    "uid": "lab-loki"
+   },
+   "gridPos": {
+    "h": 12,
+    "w": 24,
+    "x": 0,
+    "y": 1
+   }
+  },
+  {
+   "type": "stat",
+   "title": "Active detections",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(labxdr_detections{host=~\"$host\"}) or vector(0)",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "background",
+    "graphMode": "none"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "id": 3,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 0,
+    "y": 13
+   }
+  },
+  {
+   "type": "stat",
+   "title": "HIGH detections",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(labxdr_detections{host=~\"$host\",severity=\"HIGH\"}) or vector(0)",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "background",
+    "graphMode": "none"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "id": 4,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 4,
+    "y": 13
+   }
+  },
+  {
+   "type": "stat",
+   "title": "Detections raised (24h)",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(increase(labxdr_detections_raised_total[24h])) or vector(0)",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "background",
+    "graphMode": "none"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "id": 5,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 8,
+    "y": 13
+   }
+  },
+  {
+   "type": "stat",
+   "title": "OOM kills (24h)",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(increase(lab_host_oom_kills_total{host=~\"$host\"}[24h])) or vector(0)",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "background",
+    "graphMode": "none"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "id": 6,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 12,
+    "y": 13
+   }
+  },
+  {
+   "type": "stat",
+   "title": "Failed units",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(lab_host_failed_units{host=~\"$host\"}) or vector(0)",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "background",
+    "graphMode": "none"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "id": 7,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 16,
+    "y": 13
+   }
+  },
+  {
+   "type": "stat",
+   "title": "Loki backlog",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "labxdr_loki_queue or vector(0)",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "background",
+    "graphMode": "none"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 1000
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "id": 8,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 20,
+    "y": 13
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Detections over time",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (host, kind) (labxdr_detections{host=~\"$host\"})",
+     "legendFormat": "{{host}} {{kind}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 25,
+      "spanNulls": true,
+      "stacking": {
+       "mode": "normal",
+       "group": "A"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 9,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 17
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Activity per kind (entries / 15m)",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (kind) (increase(labxdr_activity_total[15m]))",
+     "legendFormat": "{{kind}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 25,
+      "spanNulls": true,
+      "stacking": {
+       "mode": "normal",
+       "group": "A"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 10,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 17
+   }
+  },
+  {
+   "type": "row",
+   "title": "Swarm: every service's usage over time",
+   "id": 11,
+   "gridPos": {
+    "h": 1,
+    "w": 24,
+    "x": 0,
+    "y": 25
+   },
+   "collapsed": false,
+   "panels": []
+  },
+  {
+   "type": "timeseries",
+   "title": "Top 15 services by CPU, whole lab",
+   "description": "cores; a miner or runaway job shows up as a new band that does not go away",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "topk(15, sum by (host, service) (lab_service_cpu_cores{host=~\"$host\",kind!=\"rest\"}))",
+     "legendFormat": "{{host}} / {{service}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 25,
+      "spanNulls": true,
+      "stacking": {
+       "mode": "normal",
+       "group": "A"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 12,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 10,
+    "w": 24,
+    "x": 0,
+    "y": 26
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Top 15 services by memory",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "topk(15, sum by (host, service) (lab_service_memory_bytes{host=~\"$host\",kind!=\"rest\"}))",
+     "legendFormat": "{{host}} / {{service}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bytes",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 13,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 36
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "CPU by service kind (systemd / docker / CT / VM / user)",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (host, kind) (lab_service_cpu_cores{host=~\"$host\"})",
+     "legendFormat": "{{host}} {{kind}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 25,
+      "spanNulls": true,
+      "stacking": {
+       "mode": "normal",
+       "group": "A"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 14,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 36
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "GPU memory by service",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "lab_service_gpu_memory_bytes{host=~\"$host\"}",
+     "legendFormat": "{{host}} / {{service}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bytes",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 15,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 44
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Processes by service (top 15)",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "topk(15, lab_service_processes{host=~\"$host\",kind!=\"rest\"})",
+     "legendFormat": "{{host}} / {{service}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 16,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 44
+   }
+  },
+  {
+   "type": "row",
+   "title": "Selected services ($service)",
+   "id": 17,
+   "gridPos": {
+    "h": 1,
+    "w": 24,
+    "x": 0,
+    "y": 52
+   },
+   "collapsed": false,
+   "panels": []
+  },
+  {
+   "type": "timeseries",
+   "title": "CPU",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (host, service) (lab_service_cpu_cores{host=~\"$host\",service=~\"$service\"})",
+     "legendFormat": "{{host}} / {{service}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 18,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 0,
+    "y": 53
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Memory",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (host, service) (lab_service_memory_bytes{host=~\"$host\",service=~\"$service\"})",
+     "legendFormat": "{{host}} / {{service}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bytes",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 19,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 8,
+    "y": 53
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Processes / threads",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (host, service) (lab_service_processes{host=~\"$host\",service=~\"$service\"})",
+     "legendFormat": "{{host}} / {{service}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "sum by (host, service) (lab_service_threads{host=~\"$host\",service=~\"$service\"})",
+     "legendFormat": "{{host}} / {{service}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 20,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 16,
+    "y": 53
+   }
+  },
+  {
+   "type": "row",
+   "title": "Process health (fork bombs, runaway loops, OOM)",
+   "id": 21,
+   "gridPos": {
+    "h": 1,
+    "w": 24,
+    "x": 0,
+    "y": 61
+   },
+   "collapsed": false,
+   "panels": []
+  },
+  {
+   "type": "timeseries",
+   "title": "New processes per second",
+   "description": "a build does this for a minute; a fork bomb does not stop",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "lab_host_forks_per_second{host=~\"$host\"}",
+     "legendFormat": "{{host}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 22,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 0,
+    "y": 62
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Processes vs pid limit",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "lab_host_processes{host=~\"$host\"} / lab_host_pid_limit{host=~\"$host\"}",
+     "legendFormat": "{{host}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 23,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 8,
+    "y": 62
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "OOM kills (per hour)",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "increase(lab_host_oom_kills_total{host=~\"$host\"}[1h])",
+     "legendFormat": "{{host}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 24,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 16,
+    "y": 62
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Runnable / blocked processes",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "lab_host_procs_running{host=~\"$host\"}",
+     "legendFormat": "{{host}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "lab_host_procs_blocked{host=~\"$host\"}",
+     "legendFormat": "{{host}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 25,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 0,
+    "y": 70
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Context switches per second",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "lab_host_context_switches_per_second{host=~\"$host\"}",
+     "legendFormat": "{{host}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 26,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 8,
+    "y": 70
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Agent scan time",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "lab_host_scan_milliseconds{host=~\"$host\"}",
+     "legendFormat": "{{host}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ms",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 27,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 16,
+    "y": 70
+   }
+  },
+  {
+   "type": "row",
+   "title": "Host: $host",
+   "id": 28,
+   "gridPos": {
+    "h": 1,
+    "w": 24,
+    "x": 0,
+    "y": 78
+   },
+   "collapsed": false,
+   "panels": [],
+   "repeat": "host"
+  },
+  {
+   "type": "timeseries",
+   "title": "CPU and load",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "lab_host_cpu_ratio{host=\"$host\"}",
+     "legendFormat": "{{__name__}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "lab_host_load1{host=\"$host\"}",
+     "legendFormat": "{{__name__}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 29,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 0,
+    "y": 79
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Memory used",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "1 - lab_host_memory_available_bytes{host=\"$host\"} / lab_host_memory_total_bytes{host=\"$host\"}",
+     "legendFormat": "{{host}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 30,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 8,
+    "y": 79
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Temperatures (CPU zones + GPU)",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "lab_host_temperature_celsius{host=\"$host\"}",
+     "legendFormat": "{{sensor}}{{name}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "lab_gpu_temperature_celsius{host=\"$host\"}",
+     "legendFormat": "{{sensor}}{{name}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "celsius",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 31,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 16,
+    "y": 79
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Top services by CPU",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "topk(10, lab_service_cpu_cores{host=\"$host\",kind!=\"rest\"})",
+     "legendFormat": "{{service}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 25,
+      "spanNulls": true,
+      "stacking": {
+       "mode": "normal",
+       "group": "A"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 32,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 0,
+    "y": 87
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Network",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "lab_host_network_receive_bytes_per_second{host=\"$host\"}",
+     "legendFormat": "{{iface}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "-lab_host_network_transmit_bytes_per_second{host=\"$host\"}",
+     "legendFormat": "{{iface}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "Bps",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 33,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 8,
+    "y": 87
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Disk I/O",
+   "description": "",
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "lab_host_disk_read_bytes_per_second{host=\"$host\"}",
+     "legendFormat": "{{device}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "-lab_host_disk_write_bytes_per_second{host=\"$host\"}",
+     "legendFormat": "{{device}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "lab-prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "Bps",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max",
+      "mean"
+     ],
+     "sortBy": "Max",
+     "sortDesc": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 34,
+   "datasource": {
+    "type": "prometheus",
+    "uid": "lab-prometheus"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 16,
+    "y": 87
+   }
+  }
+ ],
+ "templating": {
+  "list": [
+   {
+    "name": "host",
+    "label": "Host",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "lab-prometheus"
+    },
+    "query": {
+     "query": "label_values(lab_host_up, host)",
+     "refId": "h"
+    },
+    "definition": "label_values(lab_host_up, host)",
+    "refresh": 2,
+    "multi": true,
+    "includeAll": true,
+    "current": {
+     "text": "All",
+     "value": "$__all"
+    },
+    "sort": 1
+   },
+   {
+    "name": "service",
+    "label": "Service",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "lab-prometheus"
+    },
+    "query": {
+     "query": "label_values(lab_service_cpu_cores{host=~\"$host\"}, service)",
+     "refId": "s"
+    },
+    "definition": "label_values(lab_service_cpu_cores{host=~\"$host\"}, service)",
+    "refresh": 2,
+    "multi": true,
+    "includeAll": true,
+    "current": {
+     "text": "All",
+     "value": "$__all"
+    },
+    "sort": 1
+   },
+   {
+    "name": "search",
+    "label": "Log filter (regex)",
+    "type": "textbox",
+    "query": "",
+    "current": {
+     "text": "",
+     "value": ""
+    }
+   }
+  ]
+ },
+ "annotations": {
+  "list": [
+   {
+    "name": "Detections",
+    "datasource": {
+     "type": "loki",
+     "uid": "lab-loki"
+    },
+    "enable": true,
+    "iconColor": "red",
+    "expr": "{job=\"labxdr\", kind=\"detection\", severity=~\"HIGH|MED\"}",
+    "titleFormat": "{{host}}"
+   },
+   {
+    "name": "Actions and approvals",
+    "datasource": {
+     "type": "loki",
+     "uid": "lab-loki"
+    },
+    "enable": true,
+    "iconColor": "blue",
+    "expr": "{job=\"labxdr\", kind=~\"action|approval\"}",
+    "titleFormat": "{{host}}"
+   },
+   {
+    "name": "Agents (online/offline/reboot)",
+    "datasource": {
+     "type": "loki",
+     "uid": "lab-loki"
+    },
+    "enable": false,
+    "iconColor": "orange",
+    "expr": "{job=\"labxdr\", kind=\"agent\"}",
+    "titleFormat": "{{host}}"
+   }
+  ]
+ },
+ "links": [
+  {
+   "title": "Lab XDR",
+   "url": "/d/lab-xdr",
+   "type": "link"
+  },
+  {
+   "title": "Lab activity",
+   "url": "/d/lab-activity",
+   "type": "link"
+  },
+  {
+   "title": "Lab hosts",
+   "url": "/d/lab-hosts",
+   "type": "link"
+  },
+  {
+   "title": "Lab server",
+   "url": "/d/lab-server",
+   "type": "link"
+  }
+ ]
+}

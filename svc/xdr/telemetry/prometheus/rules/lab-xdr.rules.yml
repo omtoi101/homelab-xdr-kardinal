@@ -1,0 +1,108 @@
+# Alert rules for the lab XDR. Load with `rule_files: [/etc/prometheus/rules/lab-xdr.rules.yml]`.
+# Thresholds are conservative defaults for consumer hardware (GPU >= 78 C sustained).
+groups:
+  - name: lab-xdr-hosts
+    rules:
+      - alert: LabAgentDown
+        expr: lab_host_up == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.host }}: labagent stopped polling the controller"}
+      - alert: LabGpuHot
+        expr: lab_gpu_temperature_celsius >= 78
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.host }} GPU {{ $labels.name }} at {{ $value }} C for 10 min"}
+      - alert: LabGpuCritical
+        expr: lab_gpu_temperature_celsius >= 90
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.host }} GPU {{ $labels.name }} at {{ $value }} C"}
+      - alert: LabDiskLow
+        expr: lab_host_disk_free_bytes / lab_host_disk_size_bytes < 0.10
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.host }} {{ $labels.mount }} has {{ $value | humanizePercentage }} free"}
+      - alert: LabDiskFillingUp
+        # labxdr's forecast: a steady fill over the last 7 days (the console's Resources page says what to clean)
+        expr: lab_disk_days_to_full < 3
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.host }} {{ $labels.mount }} will be full in about {{ $value | humanize }} day(s); see the console's Resources page"}
+      - alert: LabMemoryLow
+        expr: lab_host_memory_available_bytes / lab_host_memory_total_bytes < 0.05
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.host }} has {{ $value | humanizePercentage }} memory available"}
+  - name: lab-xdr-security
+    rules:
+      - alert: LabHighFinding
+        expr: labxdr_findings{severity="HIGH"} > 0
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.host }} has {{ $value }} HIGH audit finding(s) open for 1h"}
+      - alert: LabWazuhAlertsUnreadable
+        expr: lab_wazuh_alerts_up == 0
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "labxdr cannot read the Wazuh indexer's alerts (the console's activity log says why): Wazuh findings are stale"}
+      - alert: LabWazuhHighAlert
+        expr: lab_wazuh_alert_rules{severity="HIGH"} > 0
+        labels: {severity: critical}
+        annotations: {summary: "Wazuh reports {{ $value }} level-12+ rule(s) firing on {{ $labels.host }}"}
+      - alert: LabCveMatched
+        expr: labxdr_cve_matches > 0
+        labels: {severity: warning}
+        annotations: {summary: "cve-intel matched {{ $value }} watched CVE(s) on {{ $labels.host }}"}
+      - alert: LabApprovalWaiting
+        expr: labxdr_approvals_pending > 0
+        for: 12h
+        labels: {severity: info}
+        annotations: {summary: "{{ $value }} remediation request(s) waiting for you for 12h"}
+      - alert: LabFixDidNotHold
+        expr: labxdr_verify{outcome="still_present"} > 0
+        labels: {severity: warning}
+        annotations: {summary: "{{ $value }} executed fix(es) did not clear their finding on re-audit"}
+      - alert: LabAuditStale
+        expr: labxdr_audit_age_seconds > 4 * 3600
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.host }} has not sent an audit for {{ $value | humanizeDuration }}"}
+      - alert: LabXdrAuthFailures
+        expr: increase(labxdr_auth_failures_total[15m]) > 10
+        labels: {severity: critical}
+        annotations: {summary: "{{ $value }} rejected agent requests in 15 min (bad signature / replay / unknown host)"}
+      - alert: LabXdrCycleStale
+        expr: time() - labxdr_cycle_last_success_timestamp_seconds > 3 * 3600
+        labels: {severity: warning}
+        annotations: {summary: "lab XDR has not completed an analysis cycle for 3h"}
+  - name: lab-inference
+    rules:
+      - alert: LlamaEndpointDown
+        expr: up{job=~"llamacpp-.*"} == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.job }} is not answering /metrics"}
+      - alert: PrometheusWalWritesFailing
+        expr: increase(prometheus_tsdb_wal_writes_failed_total[10m]) > 0
+        labels: {severity: critical}
+        annotations: {summary: "Prometheus cannot write its WAL (disk full?)"}
+  - name: lab-backups
+    rules:
+      # per-host scheduled backups (svc/backup lab-backup, switched on in the admin panel): a failed run, or none that
+      # succeeded for 2 days on a daily/hourly schedule (weekly ones get 9 days), for a mode that is on and scheduled
+      - alert: LabBackupFailed
+        expr: lab_backup_last_ok == 0 and on (host, mode) lab_backup_enabled == 1
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.host }}: the {{ $labels.mode }} backup's last run failed (lab-backup status on the host)"}
+      - alert: LabBackupStale
+        expr: (time() - lab_backup_last_success_timestamp_seconds) > 2 * 86400 and on (host, mode) lab_backup_scheduled == 1
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.host }}: no successful {{ $labels.mode }} backup for {{ $value | humanizeDuration }}"}
+      - alert: LabBackupNotScheduled
+        expr: lab_backup_enabled == 1 and on (host, mode) lab_backup_scheduled == 0
+        for: 2d
+        labels: {severity: info}
+        annotations: {summary: "{{ $labels.host }}: the {{ $labels.mode }} backup is switched on but still not scheduled (approve it, or see why in the dashboard)"}

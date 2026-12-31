@@ -1,0 +1,30 @@
+# What a Linux client consists of: the ONE list used by install-agent.sh, install-agent-user.sh, the bundle labxdr serves
+# (labxdr/client.py: /install.sh and automatic updates) and the agent's updater. A new helper goes here and nowhere else.
+# MODE  PATH IN THE REPO  PATH UNDER THE AGENT'S DIR (/opt/labagent), or "-": the installer needs it, the agent does not.
+# Keep parents before children. Every file must be text. The image copies these (svc/xdr/Dockerfile, .dockerignore).
+755 svc/xdr/agent/labagent.py                labagent.py
+755 svc/xdr/audit/lab-audit.sh               lab-audit.sh
+755 svc/backup/lab-backup                    backup/lab-backup
+755 svc/backup/fileserver-mount.sh           backup/fileserver-mount.sh
+755 svc/backup/desktop-deps.sh               backup/desktop-deps.sh
+755 svc/backup/lab-desktop                   backup/lab-desktop
+644 svc/backup/lib/common.sh                 backup/lib/common.sh
+644 svc/backup/lib/redact.py                 backup/lib/redact.py
+644 svc/backup/lib/emit_event.py             backup/lib/emit_event.py
+644 svc/backup/lib/gen_plugin_restore.py     backup/lib/gen_plugin_restore.py
+644 svc/backup/lib/merge_claude_json.py      backup/lib/merge_claude_json.py
+644 svc/backup/lib/home_sync.py              backup/lib/home_sync.py
+644 svc/backup/lib/fstab_export.py           backup/lib/fstab_export.py
+644 svc/backup/lib/desktop_set.py            backup/lib/desktop_set.py
+644 svc/backup/lib/desktop_client.py         backup/lib/desktop_client.py
+644 svc/backup/config/full.exclude           backup/config/full.exclude
+644 svc/backup/config/desktop-sync.conf      backup/config/desktop-sync.conf
+644 svc/backup/config/desktop-features.json  backup/config/desktop-features.json
+755 svc/backup/claude/backup.sh              backup/claude/backup.sh
+755 svc/backup/claude/restore.sh             backup/claude/restore.sh
+644 svc/backup/claude/config/items.conf      backup/claude/config/items.conf
+755 svc/xdr/deploy/install-agent.sh          -
+755 svc/xdr/deploy/wazuh-agent.sh            -
+644 svc/xdr/deploy/client-files.txt          -
+644 svc/xdr/deploy/labagent.service          -
+644 svc/xdr/deploy/policy.example.json       -

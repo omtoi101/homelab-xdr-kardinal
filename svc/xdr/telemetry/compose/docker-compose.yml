@@ -1,0 +1,77 @@
+# The lab's monitoring stack: Prometheus + Alertmanager + Grafana + Loki, provisioned with the lab dashboards.
+# For a NEW setup. If you already run Prometheus/Grafana, merge the pieces instead
+# (docs/QUICKSTART.md, "Telemetry"). Everything binds to LAB_BIND (your LAN/WireGuard IP), never 0.0.0.0.
+#
+#   cd svc/xdr/telemetry/compose
+#   cp .env.example .env && $EDITOR .env          # LAB_BIND, GRAFANA_ADMIN_PASSWORD
+#   mkdir -p secrets && echo "$LABXDR_METRICS_TOKEN" > secrets/labxdr_metrics && chmod 600 secrets/*
+#   docker compose up -d
+# Images are pinned: bump them deliberately (read the release notes), not by pulling :latest.
+name: lab-monitoring
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROM_RETENTION:-30d}
+      - --storage.tsdb.retention.size=${PROM_RETENTION_SIZE:-8GB}   # keeps the disk from filling
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../prometheus/scrape-lab.yml:/etc/prometheus/scrape-lab.yml:ro
+      - ../prometheus/rules:/etc/prometheus/rules:ro
+      - ../prometheus/targets:/etc/prometheus/targets:ro
+      - ./secrets:/etc/prometheus/secrets:ro
+      - prometheus-data:/prometheus
+    ports: ["${LAB_BIND:-127.0.0.1}:9090:9090"]
+    mem_limit: 1g
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    restart: unless-stopped
+    command: [--config.file=/etc/alertmanager/alertmanager.yml, --storage.path=/alertmanager]
+    volumes:
+      - ../alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./secrets:/etc/alertmanager/secrets:ro
+      - alertmanager-data:/alertmanager
+    ports: ["${LAB_BIND:-127.0.0.1}:9093:9093"]
+    mem_limit: 256m
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+
+  loki:
+    image: grafana/loki:3.7.11
+    restart: unless-stopped
+    command: [-config.file=/etc/loki/loki.yml]
+    volumes:
+      - ./loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+    ports: ["${LAB_BIND:-127.0.0.1}:3100:3100"]          # labxdr pushes the activity log here (loki.url in its config)
+    mem_limit: 768m
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/lab/lab-activity.json
+    volumes:
+      - ../grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../grafana/dashboards:/var/lib/grafana/dashboards/lab:ro
+      - grafana-data:/var/lib/grafana
+    ports: ["${LAB_BIND:-127.0.0.1}:3000:3000"]
+    depends_on: [prometheus, loki]
+    mem_limit: 512m
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+
+volumes:
+  prometheus-data:
+  alertmanager-data:
+  loki-data:
+  grafana-data:

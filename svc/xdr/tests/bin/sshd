@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# mock sshd: -t fails if the drop-in contains BAD; -T prints the effective config (drop-in first, then defaults)
+d=${FAKE_SSHD_DROPIN:?}
+case "$1" in
+  -t) grep -q BAD "$d" 2>/dev/null && { echo "line 3: Bad configuration option" >&2; exit 255; }; exit 0;;
+  -T) { [ -n "${FAKE_SSHD_EARLIER:-}" ] && echo "$FAKE_SSHD_EARLIER"; [ -f "$d" ] && grep -v "^#" "$d" | tr "A-Z" "a-z"; echo "passwordauthentication yes"; echo "permitrootlogin prohibit-password"; } | awk '!seen[$1]++'; exit 0;;
+esac
+exit 0

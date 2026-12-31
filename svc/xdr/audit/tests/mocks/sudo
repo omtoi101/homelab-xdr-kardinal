@@ -1,0 +1,23 @@
+#!/bin/bash
+# Hermetic stand-in for sudo, used ONLY by the audit test suite.
+#
+# Real sudo applies `Defaults secure_path`, which rewrites PATH and therefore
+# bypasses the ss/docker/nvidia-smi mocks in this directory. On a non-root
+# runner with passwordless sudo (e.g. GitHub Actions) that makes `priv ss` run
+# the host's real `ss` instead of mocks/ss -- which is exactly why the
+# "port 8888 on all interfaces" assertion passed when the suite ran as root
+# locally but failed in CI. This mock runs the requested command with PATH left
+# intact so every mock in this directory is honoured regardless of who runs the
+# suite, while still letting lab-audit take its privileged (SUDO_OK=1) path.
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -v) exit 0 ;;                     # `sudo -v`: refresh the timestamp, no command
+    -n|-k|-K|-E|-H|-S|-b|-i|-s) shift ;;   # options that take no value
+    -u|-g|-p|-C|-r|-t|-U|-h|-R|-D) shift 2 ;;  # options that take a value
+    --) shift; break ;;
+    -*) shift ;;                      # any other option: ignore
+    *) break ;;                       # first non-option is the command
+  esac
+done
+[ "$#" -eq 0 ] && exit 0              # e.g. `sudo -n true` with nothing left to run
+exec "$@"

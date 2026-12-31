@@ -1,0 +1,12 @@
+#!/bin/bash
+case "$*" in
+ "-L") echo "GPU 0: NVIDIA GeForce GTX 1060 6GB (UUID: GPU-abc)";;
+ *"--query-gpu=index,name,driver_version,memory.total,memory.used,temperature.gpu,utilization.gpu,power.draw"*) echo "index, name, driver_version, memory.total [MiB], memory.used [MiB], temperature.gpu, utilization.gpu [%], power.draw [W], power.limit [W], clocks.sm [MHz], clocks.max.sm [MHz], pstate, fan.speed [%]"; echo "0, NVIDIA GeForce GTX 1060 6GB, 550.54, 6144 MiB, 5200 MiB, 81, 97 %, 110 W, 120 W, 1700 MHz, 1900 MHz, P2, 70 %";;
+ *clocks_event_reasons*) exit 2;;
+ *clocks_throttle_reasons*) echo "index, a, b, c, d, e"; echo "0, 0x0000000000000008, Not Active, Active, Not Active, Not Active";;
+ *"index,temperature.gpu"*) echo "0, 81";;
+ *compute-apps*) echo "pid, process_name, used_memory [MiB]"; echo "1234, llama-server, 5100 MiB";;
+ *"-q -d"*) echo "    GPU Slowdown Temp : 96 C"; echo "    GPU Shutdown Temp : 102 C"; echo "    Persistence Mode : Disabled";;
+ *persistence_mode*) echo Disabled;;
+ *"name,memory.total,driver_version"*) echo "NVIDIA GeForce GTX 1060 6GB, 6144 MiB, 550.54";;
+esac

@@ -1,0 +1,29 @@
+# full.exclude — what `lab-backup full` leaves out of a whole-$HOME restic backup: caches, things a package manager
+# or a download brings back, and model weights (tens of GB each; keep those on the fileserver once). restic pattern
+# syntax; ${HOME} is replaced with the user's home before restic sees it. Add your own in
+# ~/.config/lab-backup/exclude (same syntax). Directories holding a CACHEDIR.TAG are skipped too (--exclude-caches).
+${HOME}/.cache
+${HOME}/.local/share/Trash
+${HOME}/.local/share/claude/versions
+${HOME}/.local/share/containers
+${HOME}/.local/share/docker
+${HOME}/.local/share/Steam
+${HOME}/.local/state/lab-backup/stage
+${HOME}/.npm
+${HOME}/.cargo/registry
+${HOME}/.rustup
+${HOME}/go/pkg
+${HOME}/.gradle/caches
+${HOME}/.m2/repository
+${HOME}/.var/app/*/cache
+${HOME}/snap/*/common/.cache
+node_modules
+.venv
+venv
+__pycache__
+*.pyc
+.tox
+*.gguf
+*.safetensors
+*.ckpt
+*.iso

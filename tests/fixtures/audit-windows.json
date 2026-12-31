@@ -1,0 +1,23 @@
+{
+  "schema": "lab.audit/1",
+  "tool": "lab-audit.ps1 1.2",
+  "collected_at": "2026-11-26T09:00:00Z",
+  "privilege": "administrator",
+  "host": "desktop",
+  "facts": {"host": "desktop", "role": "desktop (t2 brain, Windows)", "os": "Microsoft Windows 11 Pro 10.0.26200", "cpu": "AMD Ryzen 7 5800X 8-Core Processor", "memory": "31.9 GB", "ips": "Ethernet=192.168.1.40", "gpu": "NVIDIA GeForce RTX 2070, 8192 MiB, 581.57", "llama": "1 inference process(es)", "environments": "load 12%"},
+  "software": [
+    {"kind": "os", "name": "windows", "version": "10.0.26200", "source": "cim"},
+    {"kind": "product", "name": "nvidia gpu display driver", "version": "581.57", "source": "nvidia-smi"},
+    {"kind": "product", "name": "llama.cpp", "version": "b7000", "source": "llama-server-props"},
+    {"kind": "product", "name": "openssh", "version": "9.5p1", "source": "ssh"}
+  ],
+  "listeners": [
+    {"proto": "tcp", "port": 8080, "scope": "ALL-IFACES", "process": "llama-server"},
+    {"proto": "tcp", "port": 445, "scope": "ALL-IFACES", "process": "System"},
+    {"proto": "udp", "port": 5353, "scope": "ALL-IFACES", "process": "svchost"}
+  ],
+  "findings": [
+    {"id": "5f0c1d2e3a4b", "severity": "MED", "area": "llama", "text": "llama-server (pid 4242) runs without api-key auth", "fix": "enable api-key auth; let LiteLLM hold the key"},
+    {"id": "6a1b2c3d4e5f", "severity": "MED", "area": "llama", "text": "llama port 8080 is reachable on all interfaces", "fix": "bind the LAN IP and restrict in Windows Firewall"}
+  ]
+}

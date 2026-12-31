@@ -1,0 +1,21 @@
+# Snapshots are outputs, not sources. Keep them out of git by default;
+# un-ignore snapshots/*/claude/ etc. if you want to version your config.
+snapshots/
+
+# Never commit secrets. Ever.
+secrets/
+**/secrets/
+*.tar.gz
+*.tgz
+
+# Safety copies made by restore.sh
+.claude-restore-backup-*/
+
+# Editor / OS noise
+*.swp
+*~
+.DS_Store
+
+# Python bytecode
+__pycache__/
+*.pyc

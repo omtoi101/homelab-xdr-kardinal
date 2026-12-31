@@ -1,0 +1,1059 @@
+#!/usr/bin/env python3
+"""lab-t3code: start T3 Code with the coding agents on OmniRoute -- one Claude Code instance per tier (and, when the
+sandbox is on, a sandboxed twin of each), Codex and OpenCode -- then serve it on the LAN without ever printing a
+pairing secret.
+
+  lab-t3code serve        write the lab's provider instances into T3's settings, then run `t3 serve`
+  lab-t3code instances    print the instances it would write (keys masked), change nothing
+  lab-t3code status       print what the console's T3 Code page shows (no secret), change nothing
+  lab-t3code pair [ARGS]  `t3 pair` with the link pointing at T3CODE_PUBLIC_URL (the address your devices use), and its QR
+  lab-t3code ssh          print how to set a computer up for T3's "Open in VS Code" (SSH to this container)
+  lab-t3code hexstrike    print what to paste on kali so the desktop tier can use its HexStrike; --check tests it
+  lab-t3code git-credential get   git's credential helper for the lab's Forgejo (T3CODE_FORGEJO_URL) only
+
+Hermes agents (T3CODE_HERMES: code, omni) get one instance per Hermes profile, `hermes-<agent>[-<profile>]`: T3's ACP
+driver running lab-hermes-acp, which reaches the agent's own container through its bridge. With T3CODE_FORGEJO_URL,
+T3 Code signs in to the lab's Forgejo as its bot account (fj's login, git's credential helper), token made here.
+
+Only instances whose id starts with `omni-`, `sbx-` or `hermes-` are the lab's: they are rewritten on every start. T3's built-in
+Claude and Codex instances sign in to a subscription, which the lab does not use: they are switched off the first
+time (an entry you then change in Settings > Providers is kept, as is every instance you add).
+While serving, a read-only status page for the lab console listens on T3CODE_STATUS_PORT (8098, never published).
+Stdlib only. Settings: https://github.com/pingdotgg/t3code/blob/main/docs/user/providers-claude.md
+"""
+import ipaddress
+import json
+import os
+import pwd
+import re
+import shutil
+import signal
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HOME = os.environ.get("T3CODE_HOME", "/var/lib/t3code")
+SETTINGS = os.path.join(HOME, "userdata", "settings.json")
+CLAUDE_DIRS = os.path.join(HOME, "claude")            # CLAUDE_CONFIG_DIR of the lab's instances (sessions, settings)
+CODEX_HOME = os.path.join(HOME, "codex", "omni")      # CODEX_HOME of omni-codex: its config.toml names OmniRoute
+MCP_TIER = "t2-brain"                                 # the one tier that gets REA and HexStrike (below): the desktop 35B
+MCP_FILE = os.path.join(HOME, "claude", "desktop.mcp.json")  # what that instance's Claude Code loads them from
+SSH_DIR = os.path.join(HOME, "ssh")                   # sshd's host key and config, the HexStrike client key
+SSH_KEYS = "/run/lab-ssh/authorized_keys"             # who may log in (secrets/t3code_ssh on the host, read-only here)
+KALI_SETUP = "/usr/local/share/lab-t3code/kali-setup.sh"
+OFF_BUILTINS = ("claudeAgent", "codex")               # T3's default instances: subscription sign-in, not the lab's key
+PREFIXES = ("omni-", "sbx-", "hermes-")
+SANDBOX_BIN = "/usr/local/bin/t3-sandbox"
+HERMES_BIN = "/usr/local/bin/lab-hermes-acp"
+HERMES_FILE = os.path.join(HOME, "hermes-agents.json")  # lab-hermes-acp's agent table (addresses, token *paths*)
+FORGEJO_TOKEN = os.path.join(HOME, "home", ".config", "lab", "forgejo-token")
+FJ_KEYS = os.path.join(HOME, "home", ".local", "share", "forgejo-cli", "keys.json")
+# write:organization lets the bot make repositories in `lab`; what it may do there is its team's (write, not owner).
+FORGEJO_SCOPES = ["write:repository", "write:issue", "write:user", "write:organization", "read:misc"]
+
+# Hermes agents T3 can drive (T3CODE_HERMES). Each runs in its own container with svc/t3code/hermes/hermes-acp-bridge;
+# one T3 instance per Hermes profile. "code" shares /work with T3 (a coding agent: T3's projects and worktrees, git);
+# "omni" (svc/hermes-omni, the OmniRoute admin agent) stays in its own box: its own working dir, every chat listed in
+# any project, no forge logins.
+HERMES_AGENTS = {
+    "code": {"addr_env": "T3CODE_HERMES_CODE_ADDR", "addr": "t3-hermes:9180", "token_file": "/run/secrets/t3_hermes_token",
+             "workdir": None, "all_chats": False, "git": True, "name": "Hermes", "color": "#eab308"},
+    "omni": {"addr_env": "T3CODE_HERMES_OMNI_ADDR", "addr": "hermes-omni:9180", "token_file": "/run/secrets/t3_hermes_omni_token",
+             "workdir": "/opt/data/workspace", "all_chats": True, "git": False, "name": "Hermes · OmniRoute admin", "color": "#e11d48"},
+}
+MODEL_DRIVERS = ("claudeAgent", "codex", "opencode")  # the lab's OmniRoute instances: their model lists are the lab's
+
+# The tiers (svc/gateway/ROUTING.md). Every Claude Code model slot is pinned to the instance's tier, as `cl` does:
+# otherwise its background "small/fast" calls would ask for a model the key may not use.
+TIERS = [
+    ("t2-brain", "OmniRoute · brain (largest local model)", "60000", "#8b5cf6"),
+    ("t0-fast", "OmniRoute · fast (small local model)", "14000", "#22c55e"),
+    ("t1-long", "OmniRoute · long context (local)", "28000", "#0ea5e9"),
+    ("t3-haiku", "OmniRoute · Claude Haiku", "200000", "#f59e0b"),
+    ("t3-sonnet", "OmniRoute · Claude Sonnet", "200000", "#f97316"),
+]
+# Lines `t3 serve` prints that carry a pairing secret: never let them reach `docker logs` (the console can read those).
+SECRET_LINE = re.compile(r"(token|pairing|pair\?|pair#|app link|connection string|code:)", re.I)
+QR_LINE = re.compile(r"^[\s▀-▟]+$")
+
+
+def env(name, default=""):
+    return os.environ.get(name, default).strip()
+
+
+def mask(v):
+    return f"{v[:4]}…({len(v)} chars)" if v else "(unset)"
+
+
+def _tls():
+    """The default TLS context, plus the lab CA (LAB_CA_FILE: Caddy's root, profile https) when there is one."""
+    ca = os.environ.get("LAB_CA_FILE", "")
+    if not ca or not os.path.isfile(ca):
+        return None
+    ctx = ssl.create_default_context()
+    try:
+        ctx.load_verify_locations(ca)
+    except (OSError, ssl.SSLError):
+        return None
+    return ctx
+
+
+def omniroute_models(base, key, timeout=5):
+    """Model ids OmniRoute offers this key (a listing: no model is asked anything). [] when it does not answer."""
+    if not base or not key:
+        return []
+    req = urllib.request.Request(base.rstrip("/") + "/v1/models", headers={"Authorization": "Bearer " + key})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=_tls()) as r:
+            data = json.loads(r.read().decode("utf-8", "replace"))
+    except Exception:
+        return []
+    out = []
+    for m in data.get("data") or []:
+        mid = str(m.get("id", "")).strip() if isinstance(m, dict) else ""
+        if mid and mid not in out:
+            out.append(mid)
+    return out
+
+
+# Claude Code gives up on a reply that stays silent for 5 minutes (10 for its headers). A local GPU reading a long thread
+# is silent for longer, and each retry starts the read again: wait as long as OmniRoute does (OMNIROUTE_REQUEST_MS), plus
+# a minute so that OmniRoute's own error arrives first.
+PATIENCE = [("API_TIMEOUT_MS", "960000"), ("CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS", "960000"),
+            ("CLAUDE_STREAM_IDLE_TIMEOUT_MS", "960000"), ("API_FORCE_IDLE_TIMEOUT", "0")]
+
+# The local models take no images, and one in a thread fails every later request, compaction included (or OmniRoute's
+# vision bridge sends the whole thread to a cloud model). So the lab's Claude Code instances do not read image files.
+IMAGE_DENY = [f"Read(//**/*.{x})" for x in ("png", "jpg", "jpeg", "gif", "webp", "PNG", "JPG", "JPEG", "GIF", "WEBP")]
+
+
+def instance_env(base, key, model, window):
+    pairs = [
+        ("ANTHROPIC_BASE_URL", base, False),
+        ("ANTHROPIC_AUTH_TOKEN", key, True),
+        ("ANTHROPIC_API_KEY", "", False),                  # explicitly empty: never fall back to a direct key
+        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1", False),
+        ("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1", False),
+    ] + [(n, v, False) for n, v in PATIENCE]
+    if model:
+        pairs += [(n, model, False) for n in ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
+                                              "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL")]
+    if window:
+        pairs.append(("CLAUDE_CODE_MAX_CONTEXT_TOKENS", window, False))
+    return [{"name": n, "value": v, "sensitive": s} for n, v, s in pairs]
+
+
+def build_instances(cfg, models):
+    """The lab's provider instances: {id: ProviderInstanceConfig}."""
+    base, key, sandbox = cfg["base"], cfg["key"], cfg["sandbox"]
+    tiers = [t for t in TIERS if not cfg["tiers"] or t[0] in cfg["tiers"]]
+    offered = set(models)
+    out = {}
+
+    def add(iid, name, color, model, window, custom, sandboxed):
+        env_ = instance_env(cfg["sandbox_base"] if sandboxed else base, key, model, window)
+        if sandboxed:
+            env_.append({"name": "T3_SANDBOX_IMAGE", "value": cfg["sandbox_image"], "sensitive": False})
+        conf = {"homePath": os.path.join(CLAUDE_DIRS, "sandbox" if sandboxed else "omni"),
+                "customModels": [{"slug": m, "name": m} for m in custom]}
+        if sandboxed:
+            conf["binaryPath"] = SANDBOX_BIN
+        elif iid == "omni-" + MCP_TIER and cfg.get("mcp"):
+            conf["launchArgs"] = "--mcp-config " + MCP_FILE  # this instance only: they all share one config dir
+        out[iid] = {"driver": "claudeAgent", "displayName": name + (" · sandboxed" if sandboxed else ""),
+                    "accentColor": color, "enabled": True, "environment": env_, "config": conf}
+
+    everything = [m for m in models if "/" not in m] or [t[0] for t in tiers]  # combos and tiers, not raw provider ids
+    for sandboxed in ([False, True] if sandbox else [False]):
+        pre = "sbx-" if sandboxed else "omni-"
+        for tier, name, window, color in tiers:
+            if offered and tier not in offered:
+                continue                                  # OmniRoute does not offer this key that tier: no dead instance
+            add(pre + tier, name, color, tier, window, [tier], sandboxed)
+        add(pre + "all", "OmniRoute · every model", "#64748b", "", "", everything, sandboxed)
+    default = next((t[0] for t in tiers if not offered or t[0] in offered), everything[0])
+    agent_models = [t[0] for t in tiers if not offered or t[0] in offered] + [m for m in everything if m not in TIER_IDS]
+    secret = [{"name": "OMNIROUTE_API_KEY", "value": key, "sensitive": True}]
+    if "codex" in cfg["agents"]:
+        out["omni-codex"] = {"driver": "codex", "displayName": "OmniRoute · Codex", "accentColor": "#10b981", "enabled": True,
+                             "environment": secret + [{"name": "CODEX_HOME", "value": CODEX_HOME, "sensitive": False}],
+                             "config": {"homePath": CODEX_HOME, "customModels": [{"slug": m, "name": m} for m in agent_models]}}
+    if "opencode" in cfg["agents"]:
+        out["omni-opencode"] = {"driver": "opencode", "displayName": "OmniRoute · OpenCode", "accentColor": "#a3a3a3", "enabled": True,
+                                "environment": secret + [
+                                    {"name": "OPENCODE_CONFIG_CONTENT", "value": opencode_config(base, agent_models, default), "sensitive": False},
+                                    {"name": "OPENCODE_DISABLE_AUTOUPDATE", "value": "1", "sensitive": False},
+                                    {"name": "OPENCODE_DISABLE_SHARE", "value": "1", "sensitive": False}],
+                                "config": {"customModels": [{"slug": "omniroute/" + m, "name": m} for m in agent_models]}}
+    return out
+
+
+TIER_IDS = {t[0] for t in TIERS}
+
+
+def rea_server():
+    """REA (reverse engineering, github.com/morluto/rea), when `rea setup` has registered it for Claude Code in the home
+    volume: the same MCP server for the desktop tier. Its full catalog (288 tools, some 110K tokens) fits no local
+    model, so it starts with REA's on-demand one (5 tools; discover_tools loads the rest)."""
+    try:
+        with open(os.path.join(HOME, "home", ".claude.json"), encoding="utf-8") as fh:
+            server = json.load(fh)["mcpServers"]["rea"]
+        args = server.get("args") or []
+        if not os.access(server["command"], os.X_OK) or not all(os.path.exists(a) for a in args if a.startswith("/")):
+            return None
+        return {"type": "stdio", "command": server["command"], "args": args,
+                "env": dict(server.get("env") or {}, REA_MCP_TOOL_CATALOG_PROFILE="hot-cold")}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None                                       # not installed (or not a registration this tool understands)
+
+
+def keygen(path, comment):
+    if not os.path.exists(path):
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", path], check=True,
+                       stdin=subprocess.DEVNULL)
+    with open(path + ".pub", encoding="utf-8") as fh:
+        return fh.read().strip()
+
+
+def hexstrike_ssh(host, command):
+    """HexStrike (pentest tools, on kali) over SSH: its API has no login and runs any command, so it stays on kali's
+    loopback. This key starts its MCP client there and nothing else (hexstrike/kali-setup.sh)."""
+    return ["ssh", "-F", "/dev/null", "-T", "-i", os.path.join(SSH_DIR, "hexstrike_ed25519"),
+            "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=30",
+            "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + os.path.join(SSH_DIR, "hexstrike_known_hosts"),
+            "-o", "LogLevel=ERROR", "hexstrike@" + host, command]
+
+
+def hexstrike_host():
+    host = env("T3CODE_HEXSTRIKE")
+    if host and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.:-]*", host):
+        print("lab-t3code: T3CODE_HEXSTRIKE is not a host name or address: HexStrike is off", flush=True)
+        return ""
+    return host
+
+
+def write_mcp():
+    """The desktop tier's MCP servers. Returns their names."""
+    servers, rea, host = {}, rea_server(), hexstrike_host()
+    if rea:
+        servers["rea"] = rea
+    if host:
+        try:
+            keygen(os.path.join(SSH_DIR, "hexstrike_ed25519"), "t3code-hexstrike")
+            argv = hexstrike_ssh(host, "mcp")
+            servers["hexstrike"] = {"type": "stdio", "command": argv[0], "args": argv[1:]}
+        except (OSError, subprocess.CalledProcessError) as e:
+            print(f"lab-t3code: no key for HexStrike ({e}): it is off", flush=True)
+    if servers:
+        _write_private(MCP_FILE, json.dumps({"mcpServers": servers}, indent=2) + "\n")
+    return sorted(servers)
+
+
+def cmd_hexstrike(argv):
+    """Print what to paste on kali (its setup script, this server's public key filled in), or --check the connection."""
+    host = hexstrike_host()
+    if not host:
+        sys.exit("lab-t3code: set T3CODE_HEXSTRIKE (kali's address) in deploy/.env and restart t3code first")
+    if argv == ["--check"]:
+        r = subprocess.run(hexstrike_ssh(host, "status"), capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        try:
+            tools = json.loads(r.stdout).get("tools_status", {})
+        except (ValueError, AttributeError):
+            sys.exit(f"FAIL HexStrike on {host}: {(r.stderr or r.stdout).strip()[:300] or 'no answer'}")
+        print(f"ok   HexStrike on {host} answers: {sum(map(bool, tools.values()))} of {len(tools)} tools installed")
+        return
+    if argv:
+        sys.exit("usage: lab-t3code hexstrike [--check]")
+    pub = keygen(os.path.join(SSH_DIR, "hexstrike_ed25519"), "t3code-hexstrike")
+    addr = env("T3CODE_SSH_ADDR")
+    try:
+        pin = "" if ipaddress.ip_address(addr).is_loopback or ipaddress.ip_address(addr).is_unspecified else f" --from {addr}"
+    except ValueError:
+        pin = ""
+    with open(KALI_SETUP, encoding="utf-8") as fh:
+        print(f"sudo bash -s -- --key '{pub}'{pin} <<'LAB_HEXSTRIKE'\n{fh.read().rstrip()}\nLAB_HEXSTRIKE")
+
+
+# What a login over SSH (VS Code) gets of the server's environment. Never a key: those stay with T3's agents.
+SSH_ENV = ("T3CODE_HOME", "LAB_CA_FILE", "NODE_EXTRA_CA_CERTS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0",
+           "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1", "TZ", "DISABLE_AUTOUPDATER", "DO_NOT_TRACK")
+
+
+def sshd_config(port):
+    """T3's "Open in VS Code" is a vscode-remote://ssh link to this container. sshd runs as `t3` (so only `t3` can log
+    in), by key only. Forwarding reaches this container's own loopback (VS Code's server), nothing else of the stack."""
+    q = lambda v: '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    keep = [q(f"{k}={os.environ[k]}") for k in SSH_ENV if os.environ.get(k) and "\n" not in os.environ[k]]
+    return "\n".join([
+        "# Written by lab-t3code on every start.",
+        f"Port {port}", f"HostKey {SSH_DIR}/host_ed25519", f"AuthorizedKeysFile {SSH_KEYS}", "PidFile none",
+        "StrictModes no",                               # the key file is the host's, read-only here, whatever its owner's uid
+        "AllowUsers " + pwd.getpwuid(os.getuid()).pw_name,   # an unprivileged sshd can be nobody else anyway
+        "AuthenticationMethods publickey", "PasswordAuthentication no", "KbdInteractiveAuthentication no", "UsePAM no",
+        "LoginGraceTime 20", "MaxAuthTries 4", "ClientAliveInterval 60", "PrintMotd no",
+        "AllowAgentForwarding no", "X11Forwarding no", "PermitTunnel no", "GatewayPorts no", "PermitUserRC no",
+        "AllowTcpForwarding local", "PermitOpen 127.0.0.1:* localhost:* [::1]:*", "AllowStreamLocalForwarding local",
+        "Subsystem sftp internal-sftp"] + (["SetEnv " + " ".join(keep)] if keep else []) + [""])
+
+
+def ssh_keys():
+    try:
+        with open(SSH_KEYS, encoding="utf-8") as fh:
+            return [ln for ln in fh if ln.strip() and not ln.lstrip().startswith("#")]
+    except (OSError, ValueError):
+        return []
+
+
+def run_sshd(port, poll=5):
+    """Run sshd while there is a key to log in with: T3 offers the VS Code button only when port 22 answers. sshd reads
+    the file on each login, so a removed line locks that key out at once."""
+    p = None
+    while True:
+        want = bool(ssh_keys())
+        if want and (p is None or p.poll() is not None):
+            if p is None:
+                print("lab-t3code: SSH is on (keys in secrets/t3code_ssh/authorized_keys)", flush=True)
+            p = subprocess.Popen(["/usr/sbin/sshd", "-D", "-e", "-f", os.path.join(SSH_DIR, "sshd_config")], stdin=subprocess.DEVNULL)
+        elif p is not None and not want:
+            p.terminate()
+            p.wait()
+            p = None
+            print("lab-t3code: SSH is off (no keys)", flush=True)
+        time.sleep(poll)
+
+
+def start_ssh():
+    port = env("T3CODE_SSH_LISTEN", "22")
+    if port in ("", "0") or not os.path.exists("/usr/sbin/sshd"):
+        return
+    try:
+        keygen(os.path.join(SSH_DIR, "host_ed25519"), "t3code")
+        _write_private(os.path.join(SSH_DIR, "sshd_config"), sshd_config(port))
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f"lab-t3code: SSH is off ({e})", flush=True)
+        return
+    threading.Thread(target=run_sshd, args=(port,), daemon=True).start()
+
+
+def cmd_ssh():
+    """Print the one-time setup of a computer for T3's "Open in VS Code"."""
+    addr, port = env("T3CODE_SSH_ADDR", "127.0.0.1"), env("T3CODE_SSH_PORT", "2222")
+    name = os.uname().nodename.split(".")[0]
+    r = subprocess.run(["ssh-keygen", "-lf", os.path.join(SSH_DIR, "host_ed25519.pub")], capture_output=True, text=True)
+    print(f"""{len(ssh_keys())} key(s) may log in. Once per computer with VS Code (and its Remote - SSH extension):
+
+1. On that computer, add this to ~/.ssh/config (Windows: %USERPROFILE%\\.ssh\\config). T3's links name {name}.local:
+
+Host {name}.local {name}
+  HostName {addr}
+  Port {port}
+  User t3
+
+2. There, print its public key (make one first with `ssh-keygen -t ed25519` if there is none):
+
+cat ~/.ssh/id_ed25519.pub
+
+3. On the lab server, in deploy/, add that line (it works at once, no restart; delete the line to take it back):
+
+echo 'ssh-ed25519 AAAA... you@computer' >> secrets/t3code_ssh/authorized_keys
+
+4. Try it: `ssh {name}.local`. The server's key is {(r.stdout.split() + ['?', '?'])[1]}. T3 shows the button within a minute.""")
+
+
+def codex_config(base, default):
+    """CODEX_HOME/config.toml of omni-codex: OmniRoute as Codex's only provider (its Responses API), the key read from
+    the instance's environment by name, nothing sent anywhere else."""
+    q = lambda v: json.dumps(v)                         # a JSON string is a valid TOML basic string
+    return "\n".join([
+        "# Written by lab-t3code on every start: edit svc/t3code/lab-t3code, not this file.",
+        f"model = {q(default)}",
+        'model_provider = "omniroute"',
+        # Codex's built-in web search makes OmniRoute answer an Anthropic tier without streaming, which Codex takes for
+        # a dropped stream (it retries with its partial answer, which Claude refuses as a prefill)
+        'web_search = "disabled"',
+        "",
+        "[model_providers.omniroute]",
+        'name = "OmniRoute"',
+        f"base_url = {q(base.rstrip('/') + '/v1')}",
+        'env_key = "OMNIROUTE_API_KEY"',
+        'wire_api = "responses"',
+        "requires_openai_auth = false",
+        "",
+        "[analytics]",
+        "enabled = false",
+        "",
+        "[feedback]",
+        "enabled = false",
+        ""])
+
+
+def opencode_config(base, models, default):
+    """OPENCODE_CONFIG_CONTENT of omni-opencode: OmniRoute is the one enabled provider (OpenCode's own free models
+    would go around the key's fence), the key read from the environment by name."""
+    return json.dumps({
+        "$schema": "https://opencode.ai/config.json",
+        "autoupdate": False, "share": "disabled",
+        "enabled_providers": ["omniroute"],
+        "provider": {"omniroute": {
+            "npm": "@ai-sdk/openai-compatible", "name": "OmniRoute",
+            "options": {"baseURL": base.rstrip("/") + "/v1", "apiKey": "{env:OMNIROUTE_API_KEY}"},
+            "models": {m: {"name": m} for m in models}}},
+        "model": "omniroute/" + default,
+        # OpenCode adds its global config to this one: REA's full catalog there would overflow every local model
+        "mcp": {"rea": {"enabled": False}},
+    }, separators=(",", ":"))
+
+
+# T3's own Claude catalog (what it offers a Claude instance besides its custom models). OmniRoute's key fence refuses
+# these names, so the lab's instances hide them; the list is refreshed from T3's probe caches on every start.
+BUILTIN_FALLBACK = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5",
+                    "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-5", "claude-sonnet-5", "claude-sonnet-4-6",
+                    "claude-haiku-5-5", "claude-haiku-4-5"]
+DEFAULT_ORDER = ["omni-t2-brain", "omni-t3-haiku", "omni-t0-fast", "omni-t1-long", "omni-t3-sonnet", "omni-all"]
+
+
+def read_cache(name):
+    try:
+        with open(os.path.join(HOME, "caches", name + ".json"), encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def builtin_models():
+    """Per driver: the models T3 offers an instance besides its custom ones (from its probe caches), which the key's
+    fence refuses. Claude's are known before the first probe."""
+    found = {"claudeAgent": set(BUILTIN_FALLBACK)}
+    try:
+        names = [n[:-5] for n in os.listdir(os.path.join(HOME, "caches")) if n.endswith(".json")]
+    except OSError:
+        names = []
+    for n in names:
+        data = read_cache(n)
+        drv = data.get("driver") or ("claudeAgent" if n.startswith(PREFIXES) or n == "claudeAgent" else n)
+        for m in data.get("models") or []:
+            slug = m.get("slug") if isinstance(m, dict) else None
+            if isinstance(slug, str) and slug and not m.get("isCustom"):
+                found.setdefault(drv, set()).add(slug)
+    return {k: sorted(v) for k, v in found.items()}
+
+
+def preferences(settings, instances, builtin):
+    """Per lab instance: T3's built-in Claude models hidden, its own models first. A default model selection is set
+    only when there is none, or the one there names a lab instance that is gone."""
+    prefs = settings.get("providerModelPreferences")
+    prefs = prefs if isinstance(prefs, dict) else {}
+    prefs = {k: v for k, v in prefs.items() if not k.startswith(PREFIXES)}
+    for iid, inst in instances.items():
+        if inst["driver"] not in MODEL_DRIVERS:
+            continue                                    # a Hermes agent names its own models (ACP session setup)
+        mine = [m["slug"] for m in inst["config"]["customModels"]]
+        theirs = builtin.get(inst["driver"], []) if isinstance(builtin, dict) else builtin
+        prefs[iid] = {"hiddenModels": [m for m in theirs if m not in mine], "modelOrder": mine}
+    settings["providerModelPreferences"] = prefs
+    cur = settings.get("defaultModelSelection")
+    cur_id = cur.get("instanceId") or cur.get("provider") if isinstance(cur, dict) else None
+    pickable = {i: v for i, v in instances.items() if v["driver"] in MODEL_DRIVERS and v["config"].get("customModels")}
+    if pickable and (not cur_id or (str(cur_id).startswith(PREFIXES) and cur_id not in instances)):
+        iid = next((i for i in DEFAULT_ORDER if i in pickable), sorted(pickable)[0])
+        settings["defaultModelSelection"] = {"instanceId": iid, "model": pickable[iid]["config"]["customModels"][0]["slug"]}
+    return settings
+
+
+def appearance(settings):
+    """Dark by default on every device: T3 pushes `defaultAppearance` to its clients once (per `...SetAt`); a value
+    you set in T3's settings later is kept."""
+    if not settings.get("defaultAppearance"):
+        settings["defaultAppearance"] = "dark"
+        settings["defaultAppearanceSetAt"] = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+    return settings
+
+
+def worktrees(settings):
+    """T3's worktrees go under /work (T3CODE_WORKTREES) when you have not chosen a folder: the Hermes coding agent and
+    the sandbox see the same paths as T3, and T3's state volume (settings, secrets) stays out of their reach."""
+    want = env("T3CODE_WORKTREES", "/work/.t3-worktrees")
+    if want and not settings.get("worktreesDirectory"):
+        try:
+            os.makedirs(want, exist_ok=True)
+        except OSError:
+            return settings
+        settings["worktreesDirectory"] = want
+    return settings
+
+
+# ---- Hermes agents over ACP (lab-hermes-acp <-> hermes-acp-bridge) ----------------------------------------------------
+def hermes_agents(cfg):
+    out = {}
+    for name in cfg["hermes"]:
+        a = HERMES_AGENTS[name]
+        out[name] = {"addr": env(a["addr_env"], a["addr"]), "token_file": a["token_file"], "workdir": a["workdir"],
+                     "all_chats": a["all_chats"], "git": a["git"]}
+    return out
+
+
+def write_hermes_file(agents):
+    tmp = HERMES_FILE + ".lab-tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({"agents": agents}, fh, indent=2)
+    os.replace(tmp, HERMES_FILE)
+
+
+def hermes_profiles(name, timeout=12):
+    """The agent's profiles, asked of its bridge; None when it does not answer (its container is off)."""
+    try:
+        r = subprocess.run([HERMES_BIN, "--profiles", name], capture_output=True, text=True, timeout=timeout)
+        got = json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    ok = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+    return [p for p in got if isinstance(p, str) and ok.match(p)][:32] if isinstance(got, list) else None
+
+
+def hermes_instances(cfg, profiles):
+    """One T3 instance per Hermes profile: T3's ACP driver running lab-hermes-acp <agent> <profile> (no secret here:
+    the bridge token is read from its file by lab-hermes-acp)."""
+    out = {}
+    for name in cfg["hermes"]:
+        a = HERMES_AGENTS[name]
+        for prof in profiles.get(name) or ["default"]:
+            iid = "hermes-" + name + ("" if prof == "default" else "-" + prof)
+            out[iid] = {"driver": "acpRegistry", "displayName": a["name"] + ("" if prof == "default" else " · " + prof),
+                        "accentColor": a["color"], "enabled": True, "environment": [],
+                        "config": {"source": "local", "commandPath": HERMES_BIN, "commandArgs": [name, prof],
+                                   "enabled": True, "customModels": []}}
+    return out
+
+
+def _hermes_delays():
+    yield from (20, 60, 180)
+    while True:
+        yield 300
+
+
+def refresh_hermes(cfg, omni, delays=None):
+    """A Hermes container may start after T3 Code, and you may add or remove profiles: look again soon after the start,
+    then every 5 minutes, and rewrite the lab's Hermes instances when the profiles changed. Only the lab's instances
+    change; the file is read just before."""
+    last = {n: tuple(STATE["hermes"].get(n) or ()) for n in cfg["hermes"]}
+    for d in (delays if delays is not None else _hermes_delays()):
+        time.sleep(d)
+        found = {n: hermes_profiles(n) for n in cfg["hermes"]}
+        now = {n: tuple(v or ()) for n, v in found.items()}
+        STATE["hermes"].update({n: list(v) for n, v in now.items()})
+        if now != last:
+            settings = read_settings_quiet()
+            if settings:
+                prof = {n: list(v) or ["default"] for n, v in now.items()}
+                write_settings(merge(settings, dict(omni, **hermes_instances(cfg, prof))))
+            last = now
+
+
+# ---- Forgejo (the lab's git server): T3's Forgejo provider (fj), git and the Hermes coding agent ------------------------
+def _http(url, method="GET", body=None, auth=None, token=None, timeout=10):
+    req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None)
+    req.add_header("Accept", "application/json")
+    if body is not None:
+        req.add_header("Content-Type", "application/json")
+    if token:
+        req.add_header("Authorization", "token " + token)
+    elif auth:
+        import base64
+        req.add_header("Authorization", "Basic " + base64.b64encode(("%s:%s" % auth).encode()).decode())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=_tls()) as r:
+            data = r.read()
+            return r.status, (json.loads(data) if data else None)
+    except urllib.error.HTTPError as e:
+        return e.code, None
+    except (OSError, ValueError):
+        return 0, None
+
+
+def _write_private(path, text):
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    tmp = path + ".lab-tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.replace(tmp, path)
+
+
+def fj_host(url):
+    from urllib.parse import urlsplit
+    u = urlsplit(url)
+    return (u.netloc + u.path).rstrip("/")
+
+
+def fj_login(url, token):
+    """fj's own login file (what `fj auth add-token` writes), so T3's Forgejo provider sees the account: other hosts kept."""
+    try:
+        with open(FJ_KEYS, encoding="utf-8") as fh:
+            keys = json.load(fh)
+        keys = keys if isinstance(keys, dict) else {}
+    except (OSError, ValueError):
+        keys = {}
+    hosts = keys.get("hosts") if isinstance(keys.get("hosts"), dict) else {}
+    hosts[fj_host(url)] = {"type": "Application", "token": token}
+    keys.update(hosts=hosts, aliases=keys.get("aliases") or {}, default_ssh=keys.get("default_ssh") or [])
+    _write_private(FJ_KEYS, json.dumps(keys, indent=2))
+
+
+def forgejo_token(url, user, password):
+    """A token for T3 Code's Forgejo account: the one kept if it still works, else a new one (older lab tokens
+    removed). Returns (token, state)."""
+    tok, scopes = "", ""
+    try:
+        with open(FORGEJO_TOKEN, encoding="utf-8") as fh:
+            tok, _, scopes = fh.read().strip().partition("\n")
+    except OSError:
+        pass
+    if tok and scopes.strip() == ",".join(FORGEJO_SCOPES):      # a token made with other scopes is replaced
+        code, me = _http(url + "/api/v1/user", token=tok)
+        if code == 200 and isinstance(me, dict) and me.get("login") == user:
+            return tok, "signed in"
+        if code == 0:
+            return "", "not reachable"
+    code, listed = _http(f"{url}/api/v1/users/{user}/tokens", auth=(user, password))
+    if code == 0:
+        return "", "not reachable"
+    if code != 200:
+        return "", "refused (check secrets/forgejo_t3code_password)"
+    for t in listed or []:
+        if isinstance(t, dict) and str(t.get("name", "")).startswith("t3code-lab-"):
+            _http(f"{url}/api/v1/users/{user}/tokens/{t.get('id')}", method="DELETE", auth=(user, password))
+    code, made = _http(f"{url}/api/v1/users/{user}/tokens", method="POST", auth=(user, password),
+                       body={"name": "t3code-lab-%d" % int(time.time()), "scopes": FORGEJO_SCOPES})
+    tok = (made or {}).get("sha1") if code == 201 and isinstance(made, dict) else ""
+    if not tok:
+        return "", "could not make a token (%s)" % code
+    _write_private(FORGEJO_TOKEN, tok + "\n" + ",".join(FORGEJO_SCOPES) + "\n")
+    return tok, "signed in"
+
+
+def git_global(url):
+    """git asks lab-t3code for Forgejo credentials (git-credential), so `git push` to the lab's server just works."""
+    key = "credential.%s.helper" % url
+    subprocess.run(["git", "config", "--global", "--replace-all", key, "!/usr/local/bin/lab-t3code git-credential"],
+                   check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["git", "config", "--global", "credential.%s.username" % url, env("T3CODE_FORGEJO_USER", "t3code")],
+                   check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def forgejo_setup(cfg, tries=30, step=10):
+    url = cfg["forgejo"]
+    if not url:
+        return
+    pw = ""
+    try:
+        with open(env("T3CODE_FORGEJO_PASSWORD_FILE", "/run/secrets/forgejo_t3code_password"), encoding="utf-8") as fh:
+            pw = fh.read().strip()
+    except OSError:
+        pass
+    if not pw:
+        STATE["forgejo"] = "no password file"
+        return
+    git_global(url)
+    for _ in range(max(1, tries)):
+        tok, state = forgejo_token(url, env("T3CODE_FORGEJO_USER", "t3code"), pw)
+        STATE["forgejo"] = state
+        if tok:
+            fj_login(url, tok)
+            print(f"lab-t3code: Forgejo at {url}: {state}", flush=True)
+            return
+        time.sleep(step)
+    print(f"lab-t3code: Forgejo at {url}: {STATE['forgejo']}", flush=True)
+
+
+def cmd_git_credential(argv):
+    """git credential helper (get only): the lab's Forgejo token for its own server, nothing for any other host."""
+    if not argv or argv[0] != "get":
+        return 0
+    req = dict(l.split("=", 1) for l in sys.stdin.read().splitlines() if "=" in l)
+    from urllib.parse import urlsplit
+    want = urlsplit(env("T3CODE_FORGEJO_URL"))
+    if not want.netloc or req.get("host") != want.netloc or req.get("protocol") != want.scheme:
+        return 0
+    try:
+        with open(FORGEJO_TOKEN, encoding="utf-8") as fh:
+            tok = fh.readline().strip()
+    except OSError:
+        return 0
+    if tok:
+        print("username=" + env("T3CODE_FORGEJO_USER", "t3code"))
+        print("password=" + tok)
+    return 0
+
+
+def read_settings():
+    try:
+        with open(SETTINGS, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        sys.exit(f"lab-t3code: {SETTINGS} is not readable JSON ({e}); fix or remove it, nothing was changed")
+
+
+def merge(settings, instances):
+    have = settings.get("providerInstances")
+    have = have if isinstance(have, dict) else {}
+    kept = {k: v for k, v in have.items() if not k.startswith(PREFIXES)}
+    if instances:                                       # the lab's agents are there: the subscription ones go off once
+        for iid in OFF_BUILTINS:
+            kept.setdefault(iid, {"driver": iid, "enabled": False})
+    settings["providerInstances"] = dict(kept, **instances)
+    return settings
+
+
+def rehide_after_probe(instances, before, wait=180, step=5):
+    """T3 learns an agent's own catalog (Codex: OpenAI's models) only from its first check: once that is in, hide those
+    models on the lab's instances too. Only the lab's preferences change; the rest of the file is read just before."""
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        time.sleep(step)
+        now = builtin_models()
+        if now != before and all(read_cache(i) for i in instances):
+            settings = read_settings_quiet()
+            if settings:
+                write_settings(preferences(settings, instances, now))
+            return True
+        if all(read_cache(i).get("checkedAt", "") >= STATE["started"] for i in instances):
+            return False                                    # every instance checked and nothing new to hide
+    return False
+
+
+def write_codex_home(cfg, instances):
+    inst = instances.get("omni-codex")
+    if not inst:
+        return
+    os.makedirs(CODEX_HOME, mode=0o700, exist_ok=True)
+    default = inst["config"]["customModels"][0]["slug"]
+    tmp = os.path.join(CODEX_HOME, "config.toml.lab-tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(codex_config(cfg["base"], default))
+    os.replace(tmp, os.path.join(CODEX_HOME, "config.toml"))
+
+
+def link_runtime():
+    """Point T3's runtime path at the copy baked into the image (pinned hash), so the launcher never downloads one."""
+    src, ver = env("T3_RUNTIME"), env("T3_VERSION")
+    if not src or not ver or not os.path.isfile(os.path.join(src, "t3")):
+        return
+    dst = os.path.join(HOME, "runtime", "versions", ver)
+    if os.path.islink(dst) and os.readlink(dst) == src:
+        return
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if os.path.islink(dst) or os.path.isfile(dst):
+        os.unlink(dst)
+    elif os.path.isdir(dst):
+        shutil.rmtree(dst)                              # a runtime the launcher downloaded before: replaced
+    os.symlink(src, dst)
+
+
+def deny_images(path):
+    """Add IMAGE_DENY to a Claude Code settings.json, keeping all else in it (the user's /autocompact windows, ...)."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            s = json.load(fh)
+    except FileNotFoundError:
+        s = {}
+    except (OSError, ValueError):
+        s = None
+    perms = s.setdefault("permissions", {}) if isinstance(s, dict) else None
+    deny = perms.setdefault("deny", []) if isinstance(perms, dict) else None
+    if not isinstance(deny, list):
+        print(f"lab-t3code: {path} is not a settings file this tool understands: left alone (images not denied)", flush=True)
+        return
+    missing = [r for r in IMAGE_DENY if r not in deny]
+    if not missing:
+        return
+    deny += missing
+    tmp = path + ".lab-tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(s, fh, indent=2)
+        fh.write("\n")
+    os.replace(tmp, path)
+
+
+def write_settings(settings):
+    os.makedirs(os.path.dirname(SETTINGS), mode=0o700, exist_ok=True)
+    tmp = SETTINGS + ".lab-tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # it holds the OmniRoute key
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(settings, fh, indent=2)
+        fh.write("\n")
+    os.replace(tmp, SETTINGS)
+
+
+def sandbox_up():
+    """The sandbox is on when its daemon (compose profile t3-sandbox) answers: wait for it a little at start."""
+    if not env("DOCKER_HOST") or env("T3CODE_SANDBOX", "1").lower() in ("0", "false", "no", "off"):
+        return False
+    certs = env("DOCKER_CERT_PATH")
+    if certs and not os.path.exists(os.path.join(certs, "key.pem")):
+        return False                                      # the profile never ran: no client certificate
+    wait = int(env("T3CODE_SANDBOX_WAIT", "60") or 0)
+    for _ in range(max(1, wait // 3)):
+        try:
+            if subprocess.run([SANDBOX_BIN, "--check"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=10).returncode == 0:
+                return True
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        if wait:
+            time.sleep(3)
+    print(f"lab-t3code: the sandbox daemon at {env('DOCKER_HOST')} does not answer: sandboxed instances are off", flush=True)
+    return False
+
+
+def config():
+    tiers = [t for t in re.split(r"[,\s]+", env("T3CODE_TIERS")) if t]
+    base = env("T3CODE_OMNIROUTE_URL", "http://omniroute:20128").rstrip("/")
+    return {"base": base, "key": env("T3CODE_OMNIROUTE_KEY"), "tiers": tiers,
+            "sandbox": sandbox_up(),
+            # a sandbox runs on the sandbox daemon's own network: it reaches OmniRoute at its published address
+            "sandbox_base": env("T3CODE_SANDBOX_OMNIROUTE_URL", base).rstrip("/"),
+            "sandbox_image": env("T3_SANDBOX_IMAGE", "lab-t3-sandbox:local"),
+            "agents": [a for a in re.split(r"[,\s]+", env("T3CODE_AGENTS", "codex,opencode").lower()) if a in ("codex", "opencode")],
+            "hermes": [a for a in dict.fromkeys(re.split(r"[,\s]+", env("T3CODE_HERMES").lower())) if a in HERMES_AGENTS],
+            "forgejo": env("T3CODE_FORGEJO_URL").rstrip("/")}
+
+
+def prepare(cfg, models=None):
+    if models is None:
+        models = omniroute_models(cfg["base"], cfg["key"])
+    if not cfg["key"]:
+        print("lab-t3code: T3CODE_OMNIROUTE_KEY is empty: no OmniRoute instances (sign agents in from Settings > Providers)", flush=True)
+        return {}
+    if not models:
+        print(f"lab-t3code: OmniRoute at {cfg['base']} did not list models for this key; writing the tier instances anyway", flush=True)
+    return build_instances(cfg, models)
+
+
+def cmd_instances():
+    cfg = config()
+    inst = dict(prepare(cfg), **hermes_instances(cfg, {}))
+    for v in inst.values():
+        for e in v["environment"]:
+            if e["sensitive"]:
+                e["value"] = mask(e["value"])
+    json.dump(inst, sys.stdout, indent=2, ensure_ascii=False)
+    print()
+
+
+SCRUB = re.compile(r"(sk-[A-Za-z0-9_-]{6,}|[?#&](token|code|key)=[^\s&#]+|Bearer\s+\S+)", re.I)
+AGENT = {"claudeAgent": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "acpRegistry": "ACP agent"}
+STATE = {"started": "", "sandbox": False, "offered": 0, "base": "", "key": False, "hermes": {}, "forgejo": ""}
+
+
+def _s(v, n=200):
+    return SCRUB.sub("…", str(v))[:n] if v is not None else ""
+
+
+def status():
+    """What the lab console's T3 Code page shows: no key, no environment, no pairing detail, no path of a project."""
+    settings = read_settings_quiet()
+    insts = settings.get("providerInstances") if isinstance(settings.get("providerInstances"), dict) else {}
+    rows = []
+    for iid, inst in sorted(insts.items(), key=lambda kv: (not kv[0].startswith(PREFIXES), kv[0])):
+        if not isinstance(inst, dict):
+            continue
+        cache = read_cache(iid)
+        conf = inst.get("config") if isinstance(inst.get("config"), dict) else {}
+        models = [m.get("slug") for m in conf.get("customModels") or [] if isinstance(m, dict)]
+        auth = cache.get("auth") if isinstance(cache.get("auth"), dict) else {}
+        rows.append({"id": _s(iid, 64), "name": _s(inst.get("displayName") or iid, 80),
+                     "agent": "Hermes" if iid.startswith("hermes-") else AGENT.get(inst.get("driver"), _s(inst.get("driver"), 40)),
+                     "lab": iid.startswith(PREFIXES), "enabled": inst.get("enabled", True) is not False,
+                     "sandboxed": iid.startswith("sbx-"), "models": [_s(m, 80) for m in models[:12]],
+                     "more_models": max(0, len(models) - 12), "state": _s(cache.get("status") or "", 24),
+                     "auth": _s(auth.get("type") or auth.get("status") or "", 40), "message": _s(cache.get("message"), 160),
+                     "version": _s(cache.get("version"), 24), "checked": _s(cache.get("checkedAt"), 32)})
+    dflt = settings.get("defaultModelSelection") if isinstance(settings.get("defaultModelSelection"), dict) else {}
+    return {"service": "t3code", "version": env("T3_VERSION"), "started": STATE["started"],
+            "public_url": env("T3CODE_PUBLIC_URL"), "sandbox": STATE["sandbox"],
+            "omniroute": {"url": STATE["base"], "key": STATE["key"], "models_offered": STATE["offered"]},
+            "default": {"instance": _s(dflt.get("instanceId"), 64), "model": _s(dflt.get("model"), 80)},
+            "instances": rows, "pair": "docker compose exec t3code lab-t3code pair",
+            "hermes": [{"agent": _s(n, 16), "reachable": p is not None, "profiles": [_s(x, 64) for x in (p or [])][:32]}
+                       for n, p in sorted(STATE["hermes"].items())],
+            "forgejo": {"url": _s(env("T3CODE_FORGEJO_URL"), 120), "state": _s(STATE["forgejo"], 60)}}
+
+
+def read_settings_quiet():
+    try:
+        with open(SETTINGS, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+class StatusHandler(BaseHTTPRequestHandler):
+    server_version = "lab-t3code"
+    sys_version = ""
+
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, body):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        if path == "/healthz":
+            return self._send(200, {"ok": True})
+        if path == "/status":
+            try:
+                return self._send(200, status())
+            except Exception as e:                            # never a traceback (or a path) in the answer
+                return self._send(500, {"error": type(e).__name__})
+        return self._send(404, {"error": "not found"})
+
+    do_HEAD = do_GET
+
+    def _no(self):
+        self._send(405, {"error": "read-only"})
+
+    do_POST = do_PUT = do_DELETE = do_PATCH = _no
+
+
+def serve_status(port, host="0.0.0.0"):
+    try:
+        srv = ThreadingHTTPServer((host, int(port)), StatusHandler)
+    except (OSError, ValueError) as e:
+        print(f"lab-t3code: status page off ({e})", flush=True)
+        return None
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def pump(stream):
+    hidden = False
+    for raw in iter(stream.readline, b""):
+        line = raw.decode("utf-8", "replace").rstrip("\n")
+        if SECRET_LINE.search(line) or (line.strip() and QR_LINE.match(line)):
+            if not hidden:
+                print("lab-t3code: pairing details hidden; pair a device with: docker compose exec t3code lab-t3code pair", flush=True)
+                hidden = True
+            continue
+        print(line, flush=True)
+
+
+def public_link(text, public):
+    """t3 pair names the container's own address (http://172.x:8097): point every link at the published one."""
+    from urllib.parse import quote
+    public = public.rstrip("/")
+    def plain(m):
+        return public
+    out = re.sub(r"https?://[^/\s#?%]+(?=/pair)", plain, text)
+    return re.sub(r"https?%3A%2F%2F[^%\s]+(?:%3A\d+)?(?=%2Fpair)", lambda m: quote(public, safe=""), out)
+
+
+def cmd_pair(extra):
+    public = env("T3CODE_PUBLIC_URL")
+    r = subprocess.run(["t3", "pair", "--base-dir", HOME, *extra], capture_output=True, text=True)
+    text = r.stdout + r.stderr
+    if public:
+        text = public_link(text, public)
+    app = None
+    for line in text.splitlines():
+        if line.strip() and QR_LINE.match(line):
+            continue                                       # its QR encodes the container's address: drawn again below
+        print(line)
+        if line.startswith("App link:"):
+            app = line.split(":", 1)[1].strip()
+    if app and public:
+        try:
+            subprocess.run(["qrencode", "-t", "ANSIUTF8", app], check=False)
+        except OSError:
+            pass
+    sys.exit(r.returncode)
+
+
+def cmd_serve(extra):
+    cfg = config()
+    os.makedirs(os.path.join(CLAUDE_DIRS, "omni"), exist_ok=True)
+    os.makedirs(os.path.join(CLAUDE_DIRS, "sandbox"), exist_ok=True)
+    for d in ("omni", "sandbox"):
+        deny_images(os.path.join(CLAUDE_DIRS, d, "settings.json"))
+    os.makedirs(os.environ.get("HOME", os.path.join(HOME, "home")), exist_ok=True)
+    link_runtime()
+    cfg["mcp"] = write_mcp()
+    start_ssh()
+    models = omniroute_models(cfg["base"], cfg["key"])
+    instances = prepare(cfg, models)
+    agents = hermes_agents(cfg)
+    write_hermes_file(agents)
+    found = {n: hermes_profiles(n, timeout=6) for n in agents}
+    STATE["hermes"] = found
+    hermes = hermes_instances(cfg, {n: p or ["default"] for n, p in found.items()})
+    write_settings(appearance(worktrees(preferences(merge(read_settings(), dict(instances, **hermes)), instances, builtin_models()))))
+    write_codex_home(cfg, instances)
+    if agents:
+        threading.Thread(target=refresh_hermes, args=(cfg, instances), daemon=True).start()
+    if cfg["forgejo"]:
+        threading.Thread(target=forgejo_setup, args=(cfg,), daemon=True).start()
+    STATE.update(started=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), sandbox=cfg["sandbox"],
+                 offered=len(models), base=cfg["base"], key=bool(cfg["key"]))
+    if instances:
+        threading.Thread(target=rehide_after_probe, args=(instances, builtin_models()), daemon=True).start()
+    if env("T3CODE_STATUS_PORT", "8098") not in ("", "0"):
+        serve_status(env("T3CODE_STATUS_PORT", "8098"))
+    print(f"lab-t3code: {len(instances)} OmniRoute instance(s): {', '.join(sorted(instances)) or 'none'}"
+          f"; Hermes: {', '.join(sorted(hermes)) or 'none'}; sandbox {'on' if cfg['sandbox'] else 'off'}"
+          f"; {MCP_TIER} tools: {', '.join(cfg['mcp']) or 'none'}", flush=True)
+    if cfg["sandbox"]:
+        threading.Thread(target=lambda: subprocess.run([SANDBOX_BIN, "--prepare"], check=False), daemon=True).start()
+    # The key reaches the agents only through their instance settings, never the server's own environment.
+    child_env = {k: v for k, v in os.environ.items() if k not in ("T3CODE_OMNIROUTE_KEY",)}
+    port = env("T3CODE_PORT", "8097")
+    argv = ["t3", "serve", "--host", "0.0.0.0", "--port", port, "--base-dir", HOME, "--no-browser", "--lan",
+            *extra, env("T3CODE_WORKDIR", "/work")]
+    p = subprocess.Popen(argv, env=child_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda s, f: p.send_signal(s))
+    pump(p.stdout)
+    sys.exit(p.wait())
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "serve"
+    if cmd == "serve":
+        cmd_serve(argv[2:])
+    elif cmd == "instances":
+        cmd_instances()
+    elif cmd == "status":
+        json.dump(status(), sys.stdout, indent=2, ensure_ascii=False)
+        print()
+    elif cmd == "pair":
+        cmd_pair(argv[2:])
+    elif cmd == "ssh":
+        cmd_ssh()
+    elif cmd == "hexstrike":
+        cmd_hexstrike(argv[2:])
+    elif cmd == "git-credential":
+        sys.exit(cmd_git_credential(argv[2:]))
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv)

@@ -1,0 +1,9 @@
+# Mount into /etc/grafana/provisioning/dashboards/ and mount ../dashboards at /var/lib/grafana/dashboards/lab.
+apiVersion: 1
+providers:
+  - name: lab
+    folder: Lab
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options: {path: /var/lib/grafana/dashboards}     # every subdir: lab/ (XDR) and, in deploy/, stack/ (admin)

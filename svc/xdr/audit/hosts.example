@@ -1,0 +1,6 @@
+# user@host[:port]   role label        (role "windows" = skipped; run lab-audit.ps1 on it)
+# Examples: replace them with your own.
+admin@192.168.1.10   homeserver
+admin@192.168.1.20   gpu1
+root@192.168.1.30    pve
+admin@192.168.1.40   windows-desktop

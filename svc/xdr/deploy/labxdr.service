@@ -1,0 +1,32 @@
+# lab XDR controller on the server. Installed by install-controller.sh. Runs unprivileged: it never touches a host itself.
+[Unit]
+Description=lab XDR controller (svc/xdr)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=labxdr
+Group=labxdr
+EnvironmentFile=/etc/labxdr/labxdr.env
+Environment=LABXDR_CONFIG=/etc/labxdr/config.json
+Environment=LAB_SPOOL=/var/lib/lab/spool
+ExecStart=/usr/bin/python3 /opt/labxdr/svc/xdr/lab-xdr serve
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/labxdr /var/lib/lab/spool
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

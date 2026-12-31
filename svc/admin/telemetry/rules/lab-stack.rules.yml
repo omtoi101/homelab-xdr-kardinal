@@ -1,0 +1,60 @@
+# Alerts on the stack itself, from lab-admin's /metrics (svc/admin/admin/metrics.py) and Prometheus' own `up`.
+# Mounted into the deploy/ Prometheus at /etc/prometheus/rules-stack/. Without the admin profile the lab_stack_*
+# series do not exist, so only LabStackScrapeDown can fire.
+groups:
+  - name: lab-stack
+    rules:
+      - alert: LabStackServiceStopped
+        # optional services (svc/admin config `optional`, e.g. hermes-omni) are off by choice when stopped
+        expr: lab_stack_container_running == 0 unless on(service) lab_stack_container_optional == 1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.service }} is deployed but not running"
+          description: "Start it in the admin panel (Services) or with `docker compose up -d {{ $labels.service }}`. If you stopped it on purpose, silence this alert."
+      - alert: LabStackServiceUnhealthy
+        expr: lab_stack_container_healthy == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.service }} fails its container healthcheck"
+          description: "Open its logs in the admin panel (Services, Logs) or `docker compose logs {{ $labels.service }}`."
+      - alert: LabStackServiceCrashLooping
+        expr: increase(lab_stack_container_events_total{event="crash"}[15m]) >= 3
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.service }} crashed {{ $value | printf \"%.0f\" }} times in 15 minutes"
+          description: "It keeps exiting with an error and restarting (a stop or restart from the panel does not count). Its logs say why (admin panel, Services, Logs)."
+      - alert: LabStackServiceOOM
+        expr: increase(lab_stack_container_events_total{event="oom"}[30m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.service }} was killed for running out of memory"
+          description: "Raise its mem_limit in deploy/docker-compose.yml, or find what grew."
+      - alert: LabStackHealthCheckFailing
+        expr: lab_stack_http_up == 0 and on(service) lab_stack_container_running == 1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.service }} runs but does not answer its health URL"
+          description: "The container is up, the service inside is not. Check its logs."
+      - alert: LabStackDockerUnreachable
+        expr: lab_stack_docker_up == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "the admin panel cannot reach the Docker socket proxy"
+          description: "Container state and control are blind. `docker compose ps docker-proxy` and its logs."
+      - alert: LabAdminAuditChainBroken
+        expr: lab_admin_audit_chain_ok == 0
+        labels: {severity: critical}
+        annotations:
+          summary: "the admin panel's audit log was edited"
+          description: "`docker compose exec admin lab-admin verify-audit` shows where the hash chain breaks."
+      - alert: LabStackScrapeDown
+        expr: up == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Prometheus cannot scrape {{ $labels.job }}"
+          description: "Target {{ $labels.instance }} has been down for 10 minutes (Prometheus, Status, Targets says why)."

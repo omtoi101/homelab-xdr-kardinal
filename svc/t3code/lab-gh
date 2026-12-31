@@ -1,0 +1,12 @@
+#!/bin/sh
+# gh as the lab runs it in T3 Code (installed as /usr/local/bin/gh; the real binary is /usr/local/lib/gh/gh).
+# Same rule as T3's own GitHub integration: the token saved in T3's Settings > Source control wins, then GH_TOKEN
+# (T3CODE_GH_TOKEN in .env). So one token serves T3's pull-request view, gh and git (gh is git's credential helper).
+# The token is only ever passed through the environment: never printed, never written anywhere else.
+# T3 0.1.x keeps it at source-control-<b64url "github">-<b64url "tokens">-<b64url "github.com">.bin
+f="${T3CODE_HOME:-/var/lib/t3code}/userdata/secrets/source-control-Z2l0aHVi-dG9rZW5z-Z2l0aHViLmNvbQ.bin"
+if [ -r "$f" ] && [ -s "$f" ]; then
+  GH_TOKEN=$(cat "$f") && export GH_TOKEN
+  unset GITHUB_TOKEN
+fi
+exec "${LAB_GH_BIN:-/usr/local/lib/gh/gh}" "$@"

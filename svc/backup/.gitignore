@@ -1,0 +1,56 @@
+# ---------------------------------------------------------------------------
+# NEVER commit secrets. Everything under secrets/ is unredacted credential
+# material (LUKS keyfile, crypttab, WireGuard keys, Wi-Fi PSKs, SSH/GPG keys).
+# It is captured by capture.sh / capture-system.sh and shipped to the restic
+# archive instead.
+# ---------------------------------------------------------------------------
+secrets/
+
+# Snapshot staging areas and archives (regenerable, and large).
+# backups/ holds the compressed images capture.sh writes; a --with-secrets image holds credentials.
+snapshots/
+backups/
+*.tar.xz
+*.sha256
+*.tar.gz
+*.tar.zst
+
+# restic password files / repository credentials, if ever placed here.
+restic-password
+.restic-password
+
+# Editor / OS noise.
+*.swp
+*~
+.DS_Store
+
+# Local-only overrides (host-specific paths, one-off tweaks).
+config/items.local.conf
+
+# Sidecar files written by restore.sh when a target file already exists. They
+# are pending merges, not part of the snapshot — review with `pacdiff -s`,
+# then delete. Also covers the .restore-bak-<stamp> copies of ~/.claude.json.
+*.restore-new
+*.restore-bak-*
+
+# Pre-edit backups of the scripts themselves.
+*.bak-*
+
+# Deployment bundles / build artifacts.
+*.zip
+
+# Per-session runtime state — filenames carry a fresh UUID every run, so
+# versioning them is churn with no reproduction value. Removed from the
+# manifest too; these patterns stop them being re-added by accident.
+home/gateguard/
+home/agentdeck/
+
+__pycache__/
+*.pyc
+
+# What capture.sh writes here is your machine: keep it out of this repo (commit it to a private one with --out DIR).
+/home/
+/system/
+/packages/
+/MANIFEST.txt
+/SOURCE.json

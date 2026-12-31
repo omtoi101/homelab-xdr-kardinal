@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# mock systemctl: `--failed` prints the units listed in $FAKE_FAILED_UNITS (file, one per line); every call is logged
+echo "systemctl $*" >> "${FAKE_LOG:-/dev/null}"
+if [ "${1:-}" = "--failed" ]; then
+  [ -n "${FAKE_FAILED_UNITS:-}" ] && [ -f "$FAKE_FAILED_UNITS" ] && while read -r u; do [ -n "$u" ] && echo "$u loaded failed failed $u"; done < "$FAKE_FAILED_UNITS"
+fi
+exit 0

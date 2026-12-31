@@ -1,0 +1,30 @@
+{
+  "_comment": "lab-admin config for the unified compose stack (deploy/). Mounted read-only at /etc/lab-admin/config.json, so the panel cannot widen its own permissions: edit it on the host, then `docker compose up -d --force-recreate admin`. Secrets come from the environment, never this file. Keys: svc/admin/README.md.",
+
+  "listen": "0.0.0.0:8090",
+  "docker": {"base": "http://docker-proxy:2375"},
+  "xdr": {"base": "http://labxdr:8787", "ops_token_env": "LABXDR_OPS_TOKEN"},
+  "prometheus": "http://prometheus:9090",
+  "cve": {"base": "http://cve-intel:8080", "token_env": "CVE_INTEL_TOKEN"},
+
+  "controls": {
+    "restart": ["dashboard", "labxdr", "prometheus", "grafana", "loki", "alertmanager", "cve-intel", "omniroute", "redis", "backup-server", "hermes-omni", "hermes-omni-egress", "hermes-omni-relay", "mcp", "t3code", "t3-hermes", "forgejo"],
+    "stop":    ["dashboard", "labxdr", "prometheus", "grafana", "loki", "alertmanager", "cve-intel", "omniroute", "redis", "backup-server", "hermes-omni", "hermes-omni-egress", "hermes-omni-relay", "mcp", "t3code", "t3-hermes", "forgejo"],
+    "start":   ["dashboard", "labxdr", "prometheus", "grafana", "loki", "alertmanager", "cve-intel", "omniroute", "redis", "backup-server", "hermes-omni", "hermes-omni-egress", "hermes-omni-relay", "mcp", "t3code", "t3-hermes", "forgejo"]
+  },
+  "protected": ["admin", "docker-proxy"],
+  "optional": ["hermes-omni", "hermes-omni-egress", "hermes-omni-relay", "mcp", "t3code", "t3-sandbox", "t3-hermes", "forgejo"],
+  "companions": {"hermes-omni": ["hermes-omni-egress", "hermes-omni-relay"]},
+
+  "grafana": "${LAB_URL_GRAFANA}",
+  "links": {
+    "Grafana: Lab hosts": "${LAB_URL_GRAFANA}/d/lab-hosts",
+    "Grafana: Lab server": "${LAB_URL_GRAFANA}/d/lab-server",
+    "Grafana: Lab activity": "${LAB_URL_GRAFANA}/d/lab-activity",
+    "Grafana: Lab stack": "${LAB_URL_GRAFANA}/d/lab-stack",
+    "Grafana: alerts": "${LAB_URL_GRAFANA}/alerting/list",
+    "T3 Code": "${LAB_URL_T3CODE}",
+    "Hermes (T3)": "${LAB_URL_T3_HERMES}",
+    "Forgejo": "${LAB_URL_FORGEJO}"
+  }
+}

@@ -1,0 +1,19 @@
+# lab XDR agent on every Linux host (Debian, Proxmox, Kali, the fileserver CT). Installed by install-agent.sh.
+# Root because its playbooks chmod /etc/shadow, run apt and reload sshd; what it may do is fixed in labagent.py and
+# narrowed by /etc/labagent/policy.json. It opens no port (outbound polling only).
+[Unit]
+Description=lab XDR agent (svc/xdr)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/labagent/labagent.py --config /etc/labagent/agent.json run
+Restart=always
+RestartSec=30
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

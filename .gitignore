@@ -1,0 +1,25 @@
+.wt/
+spool/
+__pycache__/
+*.pyc
+.env
+lab-audit-out/
+lab-audit-reports/
+.venv/
+.pytest_cache/
+*.db
+
+# Discord bot details (local only)
+.bot
+
+# agent configs written by `lab-xdr enroll HOST > HOST.json`: they hold a host secret
+/*.json
+/deploy/*.json
+node_modules/
+
+# What is yours, not the project's: your own notes and settings
+/local/
+CLAUDE.local.md
+.private-terms
+/svc/gateway/omniroute-layout.local.json
+/svc/xdr/audit/hosts.txt

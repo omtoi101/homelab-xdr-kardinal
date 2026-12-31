@@ -1,0 +1,11 @@
+#!/command/with-contenv sh
+# shellcheck shell=sh
+# s6 service (mounted read-only at /etc/services.d/t3-acp-bridge in a Hermes container): T3 Code's ACP bridge,
+# run as the `hermes` user. Without its token file (LAB_ACP_TOKEN_FILE) it stays off. svc/t3code/README.md.
+export HOME="${HERMES_HOME:-/opt/data}"
+# the agent's git reads its forge logins from here (credential store, tmpfs): only the bridge writes it
+if [ "$(id -u)" = 0 ]; then
+    install -d -m 700 -o hermes -g hermes /run/lab-git 2>/dev/null || mkdir -p /run/lab-git
+    exec s6-setuidgid hermes "${HERMES_PYTHON:-python3}" /opt/lab/hermes-acp-bridge
+fi
+exec "${HERMES_PYTHON:-python3}" /opt/lab/hermes-acp-bridge

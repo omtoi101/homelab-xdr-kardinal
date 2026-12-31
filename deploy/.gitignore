@@ -1,0 +1,4 @@
+.env
+secrets/
+# local copies of config/*.json (set LABXDR_CONFIG_FILE / LAB_DASHBOARD_CONFIG_FILE in .env to use them)
+config/*.local.json

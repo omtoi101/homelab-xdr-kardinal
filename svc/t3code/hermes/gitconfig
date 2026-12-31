@@ -1,0 +1,12 @@
+# /etc/gitconfig of T3 Code's Hermes coding agent (t3-hermes): its forge logins are the ones T3 Code holds, written
+# by the ACP bridge to a tmpfs file for each session (never in the environment, never on disk in the volume).
+[credential]
+	helper = store --file /run/lab-git/credentials
+[user]
+	name = Hermes (lab)
+	email = hermes@lab.invalid
+[safe]
+	directory = /work
+	directory = /work/*
+[init]
+	defaultBranch = main

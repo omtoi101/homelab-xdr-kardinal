@@ -1,0 +1,139 @@
+# Install
+
+## Before you start
+
+| | Needed |
+|---|---|
+| Server | Linux, x86-64 or ARM64. ARM64 is untested |
+| Memory | 4 GB, 8 GB with AI. The model itself runs elsewhere or needs its own |
+| Disk | 15 GB free, more for backups |
+| Software | Docker Engine with the compose plugin, Python 3.8+, `curl`, `git` |
+| Your user | may use Docker (`docker info` works without `sudo`) |
+| Free ports | 8090, 8787, 3000; 8110 with backups; 20128 with AI; on 127.0.0.1: 9090, 3100, and 9093 with alerts |
+| Clients | Linux with systemd, Proxmox, or Windows 10/11 |
+
+Install Docker with [its own instructions](https://docs.docker.com/engine/install/). To let your user use it:
+`sudo usermod -aG docker "$USER"`, then log out and in. That group is as powerful as root.
+
+`./install.sh --check` tells you what is missing.
+
+## Install
+
+```bash
+git clone https://github.com/omtoi101/homelab-xdr-kardinal
+cd homelab-xdr-kardinal
+./install.sh
+```
+
+Without questions, for example with everything on:
+
+```bash
+read -rs LAB_LLM_KEY && export LAB_LLM_KEY      # only if your model server wants a key
+./install.sh --yes --bind 192.168.1.10 --with cve,backup,alerts,ai --llm http://192.168.1.20:8080/v1
+```
+
+`--bind` is the server's own LAN or VPN address. Set it right before you add hosts: they are told to connect there. Running
+`./install.sh` again is safe. It keeps every setting and password, and `--with` adds parts.
+
+## Credentials
+
+**Made for you.** Nothing has a default password. Show them with `./install.sh --passwords`.
+
+| What | User | Kept in |
+|---|---|---|
+| Console | `admin` | `deploy/secrets/admin_password` (its hash is in `deploy/.env`) |
+| Grafana | `admin` | `deploy/.env`, `GRAFANA_ADMIN_PASSWORD` |
+| OmniRoute, with AI | none | `deploy/secrets/omniroute_password` |
+| Tokens between the services | | `deploy/.env` and `deploy/secrets/`; you never type them |
+| Each host's key and its backup password | | the `lab_labxdr-data` Docker volume |
+
+**Back up `deploy/.env`, `deploy/secrets/` and the `lab_labxdr-data` volume.** Without that volume you cannot open your hosts'
+backups ([how](../deploy/README.md#4-day-to-day)).
+
+**Yours to bring.** All are optional. They go in `deploy/.env`; run `cd deploy && docker compose up -d` afterwards.
+
+| For | What you need | Setting |
+|---|---|---|
+| AI | an OpenAI-compatible model server and its key, if it has one | `--llm`, `LAB_LLM_KEY` (below) |
+| AI | a Claude **API key** from [console.anthropic.com](https://console.anthropic.com) (paid) | `ANTHROPIC_API_KEY` (below) |
+| Wazuh | two read-only Wazuh users and its root certificate | [WAZUH.md](WAZUH.md) |
+| More CVE sources | a GitHub token with no permissions; a free [NVD key](https://nvd.nist.gov/developers/request-an-api-key) | `CVE_GITHUB_TOKEN`, `NVD_API_KEY` |
+| Notifications | a Discord or Slack bot token, the channel and your user id | [QUICKSTART.md](QUICKSTART.md#4-the-discord-bot-or-slack) |
+| Checking flagged files | VirusTotal and abuse.ch keys; only a file's hash is sent | `LABXDR_VT_KEY`, `LABXDR_ABUSECH_KEY` |
+
+**Changing a password**
+- Console: in `deploy/`, run `docker compose run --rm admin lab-admin hash-password`, put the result in
+  `LAB_ADMIN_PASSWORD_HASH`, run `docker compose up -d admin`, and delete `secrets/admin_password`, which is now out of date.
+- Grafana: change it in Grafana. The value in `.env` is only used the first time it starts.
+
+## AI
+
+You need one of these, or both:
+
+- **Your own model server**: llama.cpp, Ollama, vLLM, LM Studio or anything else with an OpenAI-compatible API. This is what
+  plans the fixes. Nothing leaves your network.
+- **A Claude API key.** On its own it covers less: the AI fixer turns to Claude only for a HIGH problem that your own model has failed
+  on twice, a few times a day at most. The XDR's notes can use it once you switch it on in the console's settings.
+
+Add it to an existing installation the same way:
+
+```bash
+./install.sh --with ai --llm http://192.168.1.20:8080/v1
+```
+
+- `--model NAME` picks one when the server has several. For Ollama the address is `http://HOST:11434/v1`.
+- A model on the same machine must listen on more than `127.0.0.1`: containers reach it through Docker's own network. Use a
+  firewall or a key so that the rest of the LAN cannot.
+- To use several servers, or change the model later: [svc/gateway/README.md](../svc/gateway/README.md).
+
+## Add your hosts
+
+In the console: **Hosts > Add client**, name the machine, and paste the line it gives you there. It works once, for an hour. It
+installs what is missing and starts the agent. The host appears within a minute.
+
+Once your hosts have reported, run `cd deploy && docker compose restart cve-intel`, so CVE detection watches the software
+they really run.
+
+### Windows
+
+1. On the server, in `deploy/`: `docker compose exec -T labxdr lab-xdr enroll desktop > desktop.json`. This file holds the
+   host's key: copy it over safely, then delete it here.
+2. On the Windows machine install Python 3.8+ from [python.org](https://www.python.org/downloads/windows/) (not the Store),
+   and get this repository.
+3. In an **elevated** PowerShell, in the repository:
+   `powershell -ExecutionPolicy Bypass -File svc\xdr\deploy\install-agent.ps1 -Config C:\path\desktop.json`
+
+## Update
+
+```bash
+git pull
+./install.sh
+```
+
+Linux agents then update themselves. Back up first: this is a beta. On Windows, run its installer again.
+
+## Remove
+
+In `deploy/`:
+
+```bash
+docker compose --profile '*' down        # stops it and keeps all data
+docker compose --profile '*' down -v     # also DELETES all data: history, host keys, backups in its volume
+```
+
+On a Linux client: `sudo systemctl disable --now labagent`, then delete `/opt/labagent` and `/etc/labagent`.
+
+## When something fails
+
+| You see | Do |
+|---|---|
+| *this user cannot use Docker* | start Docker, join the `docker` group, log out and in |
+| *port ... is in use* | set the `LAB_PORT_...` it names to a free number in `deploy/.env`, run `./install.sh` again |
+| *a compose project called 'lab' already runs* | another copy is on this machine: use that one, or do what the message says |
+| *an image did not build* | usually no internet or a full disk. Run `docker compose build` in `deploy/` to see it all |
+| *not healthy after 4 minutes* | `docker compose ps`, then `docker compose logs NAME`, in `deploy/` |
+| *the model server did not name a model* | check its address and key, or name one with `--model` |
+| the console does not open from another machine | `LAB_BIND` in `deploy/.env` must be the server's LAN address, and its firewall must allow 8090 |
+| a host never appears | on the host: `journalctl -u labagent -n 50`. It must reach the server on 8787, with the right time |
+
+More: [deploy/README.md](../deploy/README.md#troubleshooting).

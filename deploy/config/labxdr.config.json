@@ -1,0 +1,40 @@
+{
+  "_comment": "labxdr config for the unified compose stack (deploy/). Mounted read-only at /etc/labxdr/config.json. Secrets are NOT here: they come from the environment (deploy/.env -> the container's environment). Edit a copy and re-mount, or override individual values, to point triage/cve/chat at your real endpoints.",
+
+  "listen": "0.0.0.0:8787",
+  "_listen_note": "0.0.0.0 inside the container is safe: compose publishes it only on ${LAB_BIND} (your LAN/WireGuard IP), and every agent request is HMAC-signed. Do not publish 8787 to the WAN.",
+
+  "data_dir": "/var/lib/labxdr",
+  "spool": "/var/lib/lab/spool",
+  "inbox": "/var/lib/labxdr/inbox",
+  "_inbox_note": "Reports of hosts without an agent: deploy/ingest.sh REPORT.json|RUN_DIR (writes them in as the controller's user). Not docker compose cp: that leaves a root-owned file the controller cannot read.",
+  "cycle_minutes": 60,
+  "audit_minutes": 180,
+
+  "approval": {"console": true, "console_password_from_tier": 2},
+  "_approval_note": "approval.console: approve / reject / roll back in the lab console. console_password_from_tier: decisions on an action of this tier or above ask for your password again (2 = only impactful changes and their roll-backs; 0 = every decision). Set console false to decide only in chat or with lab-xdr approve. The console can never change either.",
+
+  "cardinal": {"enabled": true, "inbox": "/var/lib/lab/cardinal/proposals.json"},
+  "_cardinal_note": "the AI fixer's proposals (svc/cardinal, profile cardinal): validated again here, always asked, never auto-approved. An empty volume (cardinal off) proposes nothing.",
+
+  "chat": {
+    "reaction_approvals": "urgent",
+    "_reaction_note": "which requests a reaction in chat may approve: all, urgent (HIGH severity only: on the go), none. Every message links to the console.",
+    "backend": "console",
+    "_backend_note": "Set to 'discord' or 'slack' and fill chat.discord/chat.slack, then put LABXDR_DISCORD_TOKEN (or LABXDR_SLACK_TOKEN) in deploy/.env. 'console' only logs approval requests.",
+    "discord": {"channel_id": "", "approvers": []},
+    "slack": {"channel": "", "approvers": []}
+  },
+
+  "triage": {"enabled": true},
+  "_triage_note": "The AI assistant (advisory notes, never decides). Its endpoints and their order are LAB_AI_ENDPOINTS and LAB_AI_KEYS in deploy/.env; the console reorders them or switches some off (Settings > labxdr > AI assistant).",
+  "cve": {"enabled": true, "base": "http://cve-intel:8080", "token_env": "CVE_INTEL_TOKEN", "every_minutes": 60, "min_priority": 40, "watchlist_out": "/var/lib/lab/watchlist/watchlist.lab.yaml"},
+
+  "loki": {"url": "http://loki:3100"},
+
+  "backup": {"url_env": "LABXDR_BACKUP_URL", "htpasswd": "/var/lib/lab/backup-auth/.htpasswd", "desktop_source": "",
+             "schedule": {"claude": "daily", "full": "daily", "desktop": "daily"}, "hosts": {}},
+  "_backup_note": "Per-host backups: switch hosts on in the admin panel (Backups); each switch becomes a proposal you approve, then the host's agent installs a timer. They store into the stack's rest-server (profile backup), whose users labxdr writes to `htpasswd`.",
+
+  "telemetry": {"gpu_hot_c": 85, "disk_free_ratio": 0.1, "mem_free_ratio": 0.05, "alert_cooldown_hours": 6}
+}

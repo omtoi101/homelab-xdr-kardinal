@@ -1,0 +1,485 @@
+#!/usr/bin/env python3
+"""lab-desktop - pick which parts of the synced desktop look apply on this host.
+
+The desktop sync timer (lab-backup desktop, role sync) downloads the look the source host publishes and checks it
+against the hash the controller passed on. Nothing in it touches your home until you pick its parts here once; after
+that each new set applies your pick on its own (or waits for you, if you chose "ask me first").
+
+    lab-desktop                      the picker (a terminal screen: tick parts, see what changes, apply)
+    lab-desktop --list               what the downloaded set holds, part by part, and what it would change
+    lab-desktop --apply PARTS        apply without the screen: all, default, saved, or ids (i3,polybar,...)
+        [--mode auto|ask] [--no-fixes]   and save the pick for future syncs
+    lab-desktop --deps [--install]   the packages the picked parts need that this host lacks (pacman; AUR via paru/yay)
+    lab-desktop --undo               put back the files the last apply replaced
+
+Every file an apply replaces is kept in ~/.local/state/lab-backup/desktop-previous/<time>/ first.
+"""
+
+from __future__ import annotations
+
+import argparse
+import curses
+import difflib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, os.path.join(HERE, "lib"))
+import desktop_client as dc  # noqa: E402
+
+HOME = os.path.realpath(os.path.expanduser("~"))
+STATE = os.environ.get("LAB_BACKUP_STATE") or os.path.join(HOME, ".local/state/lab-backup")
+USER = os.environ.get("USER") or os.path.basename(HOME)
+
+
+class Session:
+    """The pending set, unpacked once, with the user's pick and the plan for it."""
+
+    def __init__(self):
+        self.info = dc.load_pending(STATE)
+        if not self.info:
+            raise SystemExit(no_set_text())
+        self.spec = dc.load_spec()
+        self.tmp = tempfile.mkdtemp(prefix="lab-desktop-")
+        self.ext = dc.extract(self.info["tar"], self.tmp)
+        self.choice = dc.load_choice(HOME)
+        self.fixes = self.choice["fixes"] if self.choice else True
+        self.mode = self.choice["mode"] if self.choice else "auto"
+        self.replan()
+        ids = [r["id"] for r in self.rows]
+        if self.choice:
+            self.picks = set(self.choice["features"]) & set(ids)
+            self.new = set(ids) - set(self.choice["known"])
+        else:
+            self.picks = {r["id"] for r in self.rows if r["default"]}
+            self.new = set()
+
+    def replan(self):
+        self.plan = dc.plan(self.tmp, HOME, self.ext, self.spec, fixes=self.fixes)
+        self.rows = dc.summary(self.plan, self.spec)
+
+    def close(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    @property
+    def source(self):
+        return self.info.get("source") or self.plan["source"] or "?"
+
+    def counts(self, picks=None):
+        picks = self.picks if picks is None else picks
+        its = [i for i in self.plan["items"] if i.feature in picks and i.status not in ("same", "skip")]
+        return len(its), sum(1 for i in its if i.status in ("changed", "move"))
+
+    def missing(self, picks=None):
+        """(repo packages, AUR packages, commands with no known package) the picked parts need."""
+        picks = self.picks if picks is None else picks
+        repo, aur, unknown = set(), set(), set()
+        for r in self.rows:
+            if r["id"] not in picks:
+                continue
+            for cmd, pkg in r["missing"].items():
+                if pkg.startswith("aur:"):
+                    aur.add(pkg[4:])
+                elif pkg:
+                    repo.add(pkg)
+                else:
+                    unknown.add(cmd)
+        return sorted(repo), sorted(aur), sorted(unknown)
+
+    def apply(self):
+        res = dc.apply(self.plan, self.picks, HOME, STATE)
+        dc.save_choice(HOME, self.picks, self.mode, self.fixes, [r["id"] for r in self.rows])
+        dc.save_pending_note(STATE, applied=self.info["sha256"])
+        self.new = set()
+        self.replan()
+        return res
+
+    def diff_text(self, fid):
+        out = []
+        for i in self.plan["items"]:
+            if i.feature != fid or i.status in ("same",):
+                continue
+            if i.kind == "file" and i.status == "changed" and i.data is not None and dc.is_text(i.data):
+                try:
+                    with open(i.dst, "rb") as fh:
+                        old = fh.read().decode("utf-8", "replace").splitlines()
+                except OSError:
+                    old = []
+                new = i.data.decode("utf-8", "replace").splitlines()
+                out += list(difflib.unified_diff(old, new, f"this host: ~/{i.rel}", f"synced: ~/{i.rel}", lineterm="", n=2))
+            elif i.kind == "file" and i.status == "new":
+                out.append(f"+++ new file: ~/{i.rel}")
+            elif i.kind == "link":
+                out.append(f"~~~ link ~/{i.rel} -> {i.target}  ({i.status}{': ' + i.reason if i.reason else ''})")
+            elif i.kind == "shadow":
+                out.append(f"--- moved aside: ~/{i.rel}  ({i.reason})")
+            elif i.status == "skip":
+                out.append(f"!!! skipped: ~/{i.rel}  ({i.reason})")
+            elif i.status == "mode":
+                out.append(f"*** made executable again: ~/{i.rel}")
+            if len(out) > 5000:
+                out.append("... (more)")
+                break
+        return out or ["Nothing in this part differs from what this host has."]
+
+
+def no_set_text():
+    return ("No desktop set has been downloaded on this host yet.\n"
+            "The desktop sync timer fetches it once the console's Backups page has desktop switched on for this host\n"
+            "(and you approved it). To fetch now:\n"
+            f"    sudo systemctl start lab-backup-desktop-{USER}.service\n"
+            f"or, where the agent runs per user:  systemctl --user start lab-backup-desktop-{USER}.service")
+
+
+def parse_parts(spec_arg, s: Session):
+    ids = [r["id"] for r in s.rows]
+    if spec_arg == "all":
+        return set(ids)
+    if spec_arg == "default":
+        return {r["id"] for r in s.rows if r["default"]}
+    if spec_arg == "saved":
+        if not s.choice:
+            raise SystemExit("no saved pick yet: name the parts (or all / default)")
+        return set(s.choice["features"]) & set(ids)
+    want = {x.strip() for x in spec_arg.split(",") if x.strip()}
+    bad = want - set(ids)
+    if bad:
+        raise SystemExit(f"not in this set: {', '.join(sorted(bad))} (it has: {', '.join(ids)})")
+    return want
+
+
+def row_line(r):
+    bits = [f"{r['files']} files"]
+    if r["new"] or r["changed"] or r["move"]:
+        bits.append(f"{r['new']} new, {r['changed'] + r['move']} changed")
+    else:
+        bits.append("up to date" if not r["mode"] else "permissions to fix")
+    if r["fixed"]:
+        bits.append(f"{len(r['fixed'])} fixed for this host")
+    if r["missing"]:
+        bits.append(f"needs {', '.join(sorted(r['missing']))}")
+    return " · ".join(bits)
+
+
+def install_lines(repo, aur, unknown):
+    out = []
+    if repo:
+        out.append("sudo pacman -S --needed " + " ".join(repo))
+    if aur:
+        helper = next((h for h in ("paru", "yay") if shutil.which(h)), None)
+        out.append((f"{helper} -S --needed " if helper else "from the AUR (paru/yay -S): ") + " ".join(aur))
+    if unknown:
+        out.append("no known package (install by hand): " + ", ".join(unknown))
+    return out
+
+
+def run_install(repo, aur):
+    rc = 0
+    if repo and shutil.which("pacman"):
+        rc |= subprocess.call(["sudo", "pacman", "-S", "--needed"] + repo)
+    if aur:
+        helper = next((h for h in ("paru", "yay") if shutil.which(h)), None)
+        if helper:
+            rc |= subprocess.call([helper, "-S", "--needed"] + aur)
+        else:
+            print("No AUR helper (paru/yay) here: install these by hand: " + " ".join(aur))
+            rc |= 1
+    return rc
+
+
+# ---------------------------------------------------------------------------------------------------- the screen
+class Screen:
+    OPT_FIX, OPT_MODE = "__fixes", "__mode"
+
+    def __init__(self, scr, s: Session):
+        self.scr, self.s = scr, s
+        self.pos, self.msg = 0, ""
+        curses.curs_set(0)
+        scr.keypad(True)
+        try:
+            curses.start_color()
+            curses.use_default_colors()
+            for n, fg, bg in ((1, curses.COLOR_BLACK, curses.COLOR_CYAN), (2, curses.COLOR_GREEN, -1), (3, curses.COLOR_YELLOW, -1),
+                              (4, curses.COLOR_RED, -1), (5, curses.COLOR_CYAN, -1), (6, curses.COLOR_MAGENTA, -1),
+                              (7, curses.COLOR_BLACK, curses.COLOR_GREEN)):
+                curses.init_pair(n, fg, bg)
+            self.c = lambda n: curses.color_pair(n)
+        except curses.error:
+            self.c = lambda n: 0
+
+    def entries(self):
+        return [r["id"] for r in self.s.rows] + [self.OPT_FIX, self.OPT_MODE]
+
+    def put(self, y, x, text, attr=0):
+        h, w = self.scr.getmaxyx()
+        if 0 <= y < h and x < w - 1:
+            try:
+                self.scr.addnstr(y, x, text, w - 1 - x, attr)
+            except curses.error:
+                pass
+
+    def draw(self):
+        s, scr = self.s, self.scr
+        scr.erase()
+        h, w = scr.getmaxyx()
+        src_os = s.plan["source_os"] or "?"
+        title = f" lab desktop · the look from {s.source} ({src_os}) → this host ({dc.os_release()}) "
+        self.put(0, 0, title.ljust(w), self.c(1) | curses.A_BOLD)
+        first = "first pick: choose the parts you want, then Enter" if not s.choice else \
+            f"your saved pick applies {'automatically' if s.mode == 'auto' else 'after you confirm'} on each sync"
+        self.put(1, 1, f"set {s.info['sha256'][:12]} verified · {first}", self.c(5))
+        ents = self.entries()
+        list_h = max(4, min(len(ents) + 1, h - 12))
+        top = max(0, self.pos - list_h + 2)
+        y = 3
+        for k in range(top, len(ents)):
+            if y >= 3 + list_h:
+                break
+            e, sel = ents[k], k == self.pos
+            attr = curses.A_REVERSE if sel else 0
+            if e == self.OPT_FIX:
+                y += 1
+                self.put(y, 2, f"[{'x' if s.fixes else ' '}] Adapt to this host: fix paths, use installed equivalents, repair links", attr | curses.A_BOLD)
+            elif e == self.OPT_MODE:
+                lab = "apply my pick automatically" if s.mode == "auto" else "ask me first (notify, wait for lab-desktop)"
+                self.put(y, 2, f"[{'A' if s.mode == 'auto' else '?'}] Future syncs: {lab}", attr | curses.A_BOLD)
+            else:
+                r = next(x for x in s.rows if x["id"] == e)
+                tick = "x" if e in s.picks else " "
+                self.put(y, 2, f"[{tick}] {r['label'][:38]:<38}", attr | (curses.A_BOLD if e in s.picks else 0))
+                info = row_line(r)
+                col = self.c(3) if r["missing"] else self.c(2) if (r["new"] or r["changed"] or r["move"]) else self.c(5)
+                self.put(y, 46, info, col | (curses.A_REVERSE if sel else 0))
+                if e in s.new:
+                    self.put(y, min(w - 6, 46 + len(info) + 2), "NEW", self.c(6) | curses.A_BOLD)
+            y += 1
+        self.details(y + 1, h - 3)
+        n, rep = s.counts()
+        status = f" {len(s.picks)} parts ticked · {n} changes ({rep} replace a file of yours, kept for undo)"
+        self.put(h - 2, 0, (self.msg or status).ljust(w), self.c(7) if self.msg else self.c(5))
+        keys = " ↑↓ move  space tick  a all  n none  d defaults  v what changes  Enter apply  i install missing  u undo  q quit"
+        self.put(h - 1, 0, keys.ljust(w), self.c(1))
+        scr.refresh()
+
+    def details(self, y0, y1):
+        s = self.s
+        e = self.entries()[self.pos]
+        self.put(y0 - 1, 1, "─" * (self.scr.getmaxyx()[1] - 3), self.c(5))
+        lines = []
+        if e == self.OPT_FIX:
+            lines = [("On (recommended): the synced configs are made to fit this host before they are written.", 0),
+                     ("· the source's home path becomes yours; a moved program is pointed at where it lives here", 0),
+                     ("· a program this host lacks is swapped for an installed equivalent (blurlock→i3lock, polkit agents, ...)", 0),
+                     ("· ~/.local/bin scripts are called by full path (the session PATH may lack ~/.local/bin)", 0),
+                     ("· the source distro's own autostarts (pamac-tray, cachyos-hello, ...) are commented out", 0),
+                     ("· a config here that would be read instead of the synced one is moved aside (kept for undo)", 0),
+                     ("Every changed line keeps the original above it, marked [lab-desktop].", self.c(5))]
+        elif e == self.OPT_MODE:
+            lines = [("Auto: each new set from the source applies the parts ticked here, with no question asked.", 0),
+                     ("Ask: each new set waits; you get a notification and run lab-desktop to review and apply it.", 0),
+                     ("Either way, a part the source adds later is only applied once you tick it here.", self.c(5))]
+        else:
+            r = next(x for x in s.rows if x["id"] == e)
+            lines.append((f"{r['label']}: {r['files']} files · {r['new']} new · {r['changed']} changed · {r['same']} same"
+                          + (f" · {r['skip']} skipped" if r["skip"] else "") + (f" · {r['move']} moved aside" if r["move"] else ""), curses.A_BOLD))
+            for f in r["fixed"]:
+                lines.append((f"  fixed  {f}", self.c(2)))
+            for cmd, pkg in sorted(r["missing"].items()):
+                where = (f"AUR {pkg[4:]}" if pkg.startswith("aur:") else f"package {pkg}") if pkg else "no known package"
+                lines.append((f"  needs  {cmd}  ({where})", self.c(3)))
+            for t in r["themes"]:
+                lines.append((f"  needs  {t}: not installed here", self.c(3)))
+            for n in r["notes"]:
+                lines.append((f"  note   {n}", self.c(5)))
+            its = [i for i in s.plan["items"] if i.feature == e and i.status not in ("same",)]
+            for i in its[: max(0, (y1 - y0) - len(lines))]:
+                tag = {"new": "new", "changed": "change", "move": "aside", "skip": "skip", "mode": "+x"}.get(i.status, i.status)
+                lines.append((f"  {tag:<6} ~/{i.rel}" + (" (link)" if i.kind == "link" else ""), 0))
+        for k, (t, a) in enumerate(lines[: max(0, y1 - y0)]):
+            self.put(y0 + k, 2, t, a)
+
+    def view(self, title, lines):
+        top = 0
+        while True:
+            self.scr.erase()
+            h, w = self.scr.getmaxyx()
+            self.put(0, 0, f" {title} ".ljust(w), self.c(1) | curses.A_BOLD)
+            for k, line in enumerate(lines[top: top + h - 2]):
+                a = self.c(2) if line.startswith("+") else self.c(4) if line.startswith("-") else self.c(5) if line.startswith("@@") else 0
+                self.put(1 + k, 0, line.replace("\t", "    "), a)
+            self.put(h - 1, 0, " ↑↓ PgUp PgDn scroll · q / Esc back ".ljust(w), self.c(1))
+            self.scr.refresh()
+            ch = self.scr.getch()
+            if ch in (ord("q"), 27, curses.KEY_LEFT, ord("v")):
+                return
+            step = {curses.KEY_DOWN: 1, ord("j"): 1, curses.KEY_UP: -1, ord("k"): -1, curses.KEY_NPAGE: h - 3,
+                    ord(" "): h - 3, curses.KEY_PPAGE: -(h - 3), curses.KEY_HOME: -10 ** 9, curses.KEY_END: 10 ** 9}.get(ch, 0)
+            top = max(0, min(top + step, max(0, len(lines) - (h - 2))))
+
+    def ask(self, lines, keys="yn"):
+        h, w = self.scr.getmaxyx()
+        bw = min(w - 4, max(len(x) for x in lines) + 4)
+        bh = len(lines) + 2
+        y0, x0 = max(0, (h - bh) // 2), max(0, (w - bw) // 2)
+        win = curses.newwin(bh, bw, y0, x0)
+        win.bkgd(" ", self.c(1))
+        win.box()
+        for k, line in enumerate(lines):
+            try:
+                win.addnstr(1 + k, 2, line, bw - 4)
+            except curses.error:
+                pass
+        win.refresh()
+        while True:
+            ch = win.getch()
+            if ch == 27:
+                return None
+            if 0 <= ch < 256 and chr(ch).lower() in keys:
+                return chr(ch).lower()
+
+    def shell(self, fn):
+        curses.def_prog_mode()
+        curses.endwin()
+        try:
+            rc = fn()
+            input("\n[press Enter to go back to lab-desktop] ")
+        finally:
+            curses.reset_prog_mode()
+            self.scr.refresh()
+        return rc
+
+    def do_apply(self):
+        s = self.s
+        n, rep = s.counts()
+        repo, aur, unknown = s.missing()
+        lines = [f"Apply {len(s.picks)} parts from {s.source}?", "",
+                 f"{n} changes; {rep} replace a file of yours (kept in desktop-previous, `u` undoes)."]
+        if repo or aur or unknown:
+            lines += ["", "Still missing on this host (press i afterwards to install):"] + ["  " + x for x in install_lines(repo, aur, unknown)]
+        lines += ["", f"Future syncs: {'apply this pick automatically' if s.mode == 'auto' else 'ask me first'}.", "", "[y] apply   [n] back"]
+        if self.ask(lines) != "y":
+            return
+        res = s.apply()
+        out = [f"Applied: {res['files']} change(s)."]
+        if res["previous"]:
+            out.append(f"Replaced files kept in ~/.local/state/lab-backup/desktop-previous/{res['previous']}")
+        reload_ok = shutil.which("i3-msg") and os.environ.get("DISPLAY")
+        if reload_ok:
+            out += ["", "[r] restart i3 now (keeps your windows)   [any other key] done"]
+        else:
+            out += ["", "Log out and back in (or restart i3) to see the new look.   [Enter] done"]
+        if self.ask(out, keys="r\n \x1bqyn") == "r" and reload_ok:
+            subprocess.call(["i3-msg", "restart"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.msg = f" applied {res['files']} change(s); saved your pick"
+
+    def loop(self):
+        s = self.s
+        while True:
+            self.draw()
+            ch = self.scr.getch()
+            ents = self.entries()
+            e = ents[self.pos]
+            self.msg = ""
+            if ch in (ord("q"), 27):
+                return
+            elif ch in (curses.KEY_DOWN, ord("j")):
+                self.pos = min(len(ents) - 1, self.pos + 1)
+            elif ch in (curses.KEY_UP, ord("k")):
+                self.pos = max(0, self.pos - 1)
+            elif ch in (ord(" "), ord("x")):
+                if e == self.OPT_FIX:
+                    s.fixes = not s.fixes
+                    s.replan()
+                elif e == self.OPT_MODE:
+                    s.mode = "ask" if s.mode == "auto" else "auto"
+                else:
+                    s.picks ^= {e}
+                    s.new.discard(e)
+            elif ch == ord("a"):
+                s.picks = {r["id"] for r in s.rows}
+            elif ch == ord("n"):
+                s.picks = set()
+            elif ch == ord("d"):
+                s.picks = {r["id"] for r in s.rows if r["default"]}
+            elif ch == ord("v") and e not in (self.OPT_FIX, self.OPT_MODE):
+                self.view(f"what applying '{e}' changes (- this host, + synced)", s.diff_text(e))
+            elif ch in (curses.KEY_ENTER, 10, 13):
+                if not s.picks:
+                    self.msg = " tick at least one part first (space)"
+                else:
+                    self.do_apply()
+            elif ch == ord("i"):
+                repo, aur, unknown = s.missing()
+                if not (repo or aur):
+                    self.msg = " nothing to install for the ticked parts" + (f" (by hand: {', '.join(unknown)})" if unknown else "")
+                else:
+                    self.shell(lambda: (print("Installing:", *install_lines(repo, aur, []), sep="\n  "), run_install(repo, aur))[1])
+                    s.replan()
+            elif ch == ord("u"):
+                if self.ask(["Put back the files the last apply replaced?", "", "[y] undo   [n] back"]) == "y":
+                    res = dc.undo(HOME, STATE)
+                    s.replan()
+                    self.msg = f" restored {res['files']} file(s) from {res['previous']}" if res["previous"] else " nothing to undo"
+
+
+# ---------------------------------------------------------------------------------------------------- CLI
+def main():
+    ap = argparse.ArgumentParser(prog="lab-desktop", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--list", action="store_true")
+    ap.add_argument("--apply", metavar="PARTS")
+    ap.add_argument("--mode", choices=("auto", "ask"))
+    ap.add_argument("--no-fixes", action="store_true")
+    ap.add_argument("--deps", action="store_true")
+    ap.add_argument("--install", action="store_true")
+    ap.add_argument("--undo", action="store_true")
+    a = ap.parse_args()
+    if a.undo:
+        res = dc.undo(HOME, STATE)
+        print(f"restored {res['files']} file(s) from {res['previous']}" if res["previous"] else "nothing to undo")
+        return 0
+    s = Session()
+    try:
+        if a.no_fixes:
+            s.fixes = False
+            s.replan()
+        if a.mode:
+            s.mode = a.mode
+        if a.apply:
+            s.picks = parse_parts(a.apply, s)
+            res = s.apply()
+            print(f"applied {', '.join(sorted(s.picks)) or 'nothing'} from {s.source}: {res['files']} change(s)"
+                  + (f"; replaced files kept in desktop-previous/{res['previous']}" if res["previous"] else "")
+                  + f"; future syncs: {s.mode}")
+            for line in install_lines(*s.missing()):
+                print("still missing: " + line)
+            return 0
+        if a.deps:
+            picks = s.picks
+            repo, aur, unknown = s.missing(picks)
+            lines = install_lines(repo, aur, unknown)
+            print("\n".join(lines) if lines else "nothing missing for the picked parts")
+            return run_install(repo, aur) if a.install and (repo or aur) else 0
+        if a.list or not (sys.stdin.isatty() and sys.stdout.isatty()):
+            print(f"set {s.info['sha256'][:16]} from {s.source} ({s.plan['source_os'] or '?'}), verified")
+            for r in s.rows:
+                mark = "x" if r["id"] in s.picks else " "
+                print(f"[{mark}] {r['id']:<16} {row_line(r)}")
+                for f in r["fixed"]:
+                    print(f"      fixed: {f}")
+                for n in r["notes"]:
+                    print(f"      note: {n}")
+            print("fixes for this host: " + ("on" if s.fixes else "off") + f"; future syncs: {s.mode}"
+                  + ("" if s.choice else " (no pick saved yet: nothing applies until you pick)"))
+            return 0
+        curses.wrapper(lambda scr: Screen(scr, s).loop())
+        return 0
+    finally:
+        s.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

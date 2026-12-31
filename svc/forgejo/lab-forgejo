@@ -1,0 +1,87 @@
+#!/bin/sh
+# lab-forgejo: how the lab starts Forgejo (the forgejo service's command; the image's entrypoint has already written
+# app.ini from the FORGEJO__* settings). Starts Forgejo, then on every start makes sure of:
+#   - your admin account (LAB_FORGEJO_ADMIN), password from secrets/forgejo_admin_password
+#   - T3 Code's bot account `t3code` (not an admin), password from secrets/forgejo_t3code_password
+#   - the `lab` organisation, whose `agents` team (write, every repository) holds the bot
+# Passwords follow their files: change a file and restart to rotate. Nothing secret is printed.
+set -u   # not -e: a failed set-up step must never take Forgejo down with it
+
+APP_INI=${GITEA_APP_INI:-/var/lib/gitea/custom/conf/app.ini}
+ADMIN=${LAB_FORGEJO_ADMIN:-labadmin}
+BOT=${LAB_FORGEJO_BOT:-t3code}
+ORG=${LAB_FORGEJO_ORG:-lab}
+WEB=http://127.0.0.1:${FORGEJO_HTTP_PORT:-3000}
+API=$WEB/api/v1
+say() { echo "[lab-forgejo] $*"; }
+
+key=${FORGEJO__security__SECRET_KEY:-}
+if [ ${#key} -lt 32 ]; then
+    say "FORGEJO_SECRET_KEY is empty or short in deploy/.env: run deploy/gen-secrets.sh, then start Forgejo again"
+    exit 1
+fi
+fj() { /usr/local/bin/forgejo -c "$APP_INI" "$@"; }
+
+secret() {   # file -> its first line; empty when missing
+    [ -r "$1" ] && head -n1 "$1" | tr -d '\r\n' || true
+}
+
+/usr/local/bin/forgejo -c "$APP_INI" web &
+pid=$!
+trap 'kill -TERM "$pid" 2>/dev/null' TERM INT
+
+i=0
+until curl -fsS -o /dev/null "$WEB/api/healthz"; do   # the one page that needs no login
+    i=$((i + 1))
+    if [ "$i" -gt 120 ] || ! kill -0 "$pid" 2>/dev/null; then
+        say "Forgejo did not come up: no accounts set up"
+        wait "$pid"
+        exit $?
+    fi
+    sleep 1
+done
+
+admin_pw=$(secret /run/secrets/forgejo_admin_password)
+bot_pw=$(secret /run/secrets/forgejo_t3code_password)
+
+account() {   # name password admin(yes|no)
+    if fj admin user list 2>/dev/null | awk 'NR > 1 {print $2}' | grep -qx "$1"; then
+        fj admin user change-password --username "$1" --password "$2" --must-change-password=false >/dev/null
+    elif [ "$3" = yes ]; then
+        fj admin user create --admin --username "$1" --password "$2" --email "$1@lab.invalid" \
+            --must-change-password=false >/dev/null && say "made the admin account $1"
+    else
+        fj admin user create --username "$1" --password "$2" --email "$1@lab.invalid" \
+            --must-change-password=false >/dev/null && say "made the bot account $1"
+    fi
+}
+
+api() {   # method path [json]: as the admin
+    if [ $# -ge 3 ]; then
+        curl -fsS -u "$ADMIN:$admin_pw" -X "$1" -H 'Content-Type: application/json' -d "$3" "$API$2"
+    else
+        curl -fsS -u "$ADMIN:$admin_pw" -X "$1" "$API$2"
+    fi
+}
+
+if [ ${#admin_pw} -lt 12 ] || [ ${#bot_pw} -lt 12 ]; then
+    say "secrets/forgejo_admin_password or forgejo_t3code_password is missing or short (run deploy/gen-secrets.sh): no accounts set up"
+else
+    account "$ADMIN" "$admin_pw" yes
+    account "$BOT" "$bot_pw" no
+    if ! api GET "/orgs/$ORG" >/dev/null 2>&1; then
+        api POST /orgs "{\"username\":\"$ORG\",\"full_name\":\"Lab\",\"visibility\":\"private\"}" >/dev/null &&
+            say "made the organisation $ORG"
+    fi
+    team=$(api GET "/orgs/$ORG/teams" 2>/dev/null | tr '{' '\n' | grep '"name":"agents"' | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n1)
+    if [ -z "$team" ]; then
+        team=$(api POST "/orgs/$ORG/teams" '{"name":"agents","description":"T3 Code and its agents","permission":"write","includes_all_repositories":true,"can_create_org_repo":true,"units":["repo.code","repo.issues","repo.pulls","repo.releases","repo.wiki"]}' |
+            sed -n 's/^{"id":\([0-9]*\).*/\1/p')
+        [ -n "$team" ] && say "made the team $ORG/agents"
+    fi
+    [ -n "$team" ] && api PUT "/teams/$team/members/$BOT" >/dev/null 2>&1 || true
+    say "ready: admin $ADMIN, bot $BOT in $ORG/agents"
+fi
+unset admin_pw bot_pw
+
+wait "$pid"

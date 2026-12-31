@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "lab.action/1",
+  "title": "lab.action/1: a proposed change to a host",
+  "description": "Tier 0 = read/notify (automatic). Tier 1 = reversible (automatic + notify). Tier 2 = impactful (needs human approval). There is no tier 3: deletes, arbitrary commands and credential changes are not expressible.",
+  "type": "object",
+  "required": ["schema", "id", "created", "host", "verb", "tier", "requires_approval", "status", "rationale"],
+  "properties": {
+    "schema": {"const": "lab.action/1"},
+    "id": {"type": "string", "pattern": "^[0-9a-f]{12}$"},
+    "created": {"type": "string"},
+    "finding_id": {"type": "string"},
+    "host": {"type": "string"},
+    "verb": {"enum": ["notify", "file.chmod", "container.restart", "container.pause", "ip.block", "container.stop", "service.stop", "host.update.security", "host.isolate", "config.change"]},
+    "args": {"type": "object"},
+    "tier": {"type": "integer", "minimum": 0, "maximum": 2},
+    "requires_approval": {"type": "boolean"},
+    "status": {"enum": ["proposed", "approved", "rejected", "executed", "failed", "rolled_back"]},
+    "rationale": {"type": "string"},
+    "rollback": {"type": "string"}
+  }
+}

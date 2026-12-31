@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# mock docker: containers named in $FAKE_CONTAINERS (space separated) exist; `ps` prints $FAKE_DOCKER_PS (ID<TAB>NAME lines); `system df` prints $FAKE_DOCKER_DF; calls logged to $FAKE_LOG
+echo "docker $*" >> "${FAKE_LOG:-/dev/null}"
+case "$1" in
+  inspect) for c in ${FAKE_CONTAINERS:-}; do [ "$c" = "${!#}" ] && { echo running; exit 0; }; done; echo "Error: No such object: ${!#}" >&2; exit 1;;
+  system) [ -n "${FAKE_DOCKER_DF:-}" ] && [ -f "$FAKE_DOCKER_DF" ] && cat "$FAKE_DOCKER_DF"; exit 0;;
+  ps) [ -n "${FAKE_DOCKER_PS:-}" ] && [ -f "$FAKE_DOCKER_PS" ] && cat "$FAKE_DOCKER_PS"; exit 0;;
+  restart|pause|unpause|stop|start) echo "${!#}"; exit 0;;
+  *) exit 0;;
+esac

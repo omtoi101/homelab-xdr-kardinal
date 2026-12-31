@@ -1,0 +1,29 @@
+# Keep the Docker build context (repo root, used by svc/xdr/Dockerfile) small and secret-free.
+.git/
+.github/
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+**/node_modules/
+**/.venv/
+**/.env
+**/data/
+**/logs/
+**/secrets/
+svc/cve-intel/frontend/
+# of the backup tools only what a client installs (svc/xdr/deploy/client-files.txt) goes into the labxdr image
+svc/backup/*
+!svc/backup/lab-backup
+!svc/backup/fileserver-mount.sh
+!svc/backup/desktop-deps.sh
+!svc/backup/lab-desktop
+!svc/backup/lib/
+!svc/backup/config/
+!svc/backup/claude/
+svc/backup/claude/*
+!svc/backup/claude/backup.sh
+!svc/backup/claude/restore.sh
+!svc/backup/claude/config/
+docs/
+*.md
+deploy/secrets/

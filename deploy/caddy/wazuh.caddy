@@ -1,0 +1,10 @@
+# Wazuh's dashboard through Caddy (docker-compose.wazuh.yml mounts this; Caddy is on wazuh-docker's network). Its own
+# certificate is checked against Wazuh's root CA, under the name in it (wazuh.dashboard).
+https://{$LAB_BIND}:5601, https://wazuh.{$LAB_TLS_DOMAIN:invalid} {$LAB_NAMES_WAZUH} {
+	reverse_proxy https://wazuh.dashboard:5601 {
+		transport http {
+			tls_trust_pool file /etc/caddy/wazuh-root-ca.pem
+			tls_server_name wazuh.dashboard
+		}
+	}
+}

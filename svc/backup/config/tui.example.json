@@ -1,0 +1,19 @@
+{
+  "start": "dashboard",
+  "theme": "textual-dark",
+  "defaults": {
+    "capture": {"desktop": true},
+    "restore": {"threshold": "5M"}
+  },
+  "actions": [
+    {
+      "id": "snapshot-size",
+      "section": "Mine",
+      "title": "How big is the snapshot?",
+      "help": "du over home/, system/ and packages/ (read-only, no confirmation needed).",
+      "command": ["du", "-sh", "@home", "@system", "@packages"],
+      "confirm": false,
+      "timeout": 60
+    }
+  ]
+}

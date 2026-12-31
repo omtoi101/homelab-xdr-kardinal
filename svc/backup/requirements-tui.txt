@@ -1,0 +1,3 @@
+# Only the TUI (./backup-tui) needs this. The scripts themselves need nothing but bash + python3.
+# Arch / Manjaro:  sudo pacman -S python-textual     (or: pip install --user -r requirements-tui.txt)
+textual>=8.0,<9

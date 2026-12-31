@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""lab-hermes-acp: T3 Code's side of the Hermes bridge (the agent side is hermes/hermes-acp-bridge).
+
+T3 runs it as a "Local command" ACP agent (driver acpRegistry): `lab-hermes-acp <agent> [<profile>]`, with ACP
+on stdin/stdout. It connects to that Hermes container's bridge with the agent's own token, asks for the profile
+and relays ACP both ways, so T3 drives a Hermes agent that keeps its own config, memory, skills and sessions.
+
+An agent that does not share T3's /work (hermes-omni: its own box) gets its own working directory in place of
+T3's project path in every request that names a cwd, and, with "all_chats", lists every chat it has whichever
+project T3 asks from; the listed chats then name T3's project back, so T3 can import and resume them.
+
+Git: for an agent with "git", the forge logins T3 Code holds (its Forgejo token, the GitHub token saved in T3's
+Settings or GH_TOKEN) go to the bridge in the handshake, never on a command line or to a log.
+
+  lab-hermes-acp <agent> [<profile>]      the ACP relay (what T3 runs)
+  lab-hermes-acp --profiles <agent>       the agent's profiles, as JSON (lab-t3code uses it)
+Agents come from $T3CODE_HOME/hermes-agents.json, written by lab-t3code (no secrets in it: token *paths*).
+"""
+import json
+import os
+import socket
+import sys
+import threading
+
+HOME = os.environ.get("T3CODE_HOME", "/var/lib/t3code")
+AGENTS_FILE = os.path.join(HOME, "hermes-agents.json")
+GH_SAVED = os.path.join(HOME, "userdata", "secrets", "source-control-Z2l0aHVi-dG9rZW5z-Z2l0aHViLmNvbQ.bin")
+FORGEJO_TOKEN = os.path.join(HOME, "home", ".config", "lab", "forgejo-token")
+
+
+def die(msg, code=1):
+    print("lab-hermes-acp: " + msg, file=sys.stderr, flush=True)
+    sys.exit(code)
+
+
+def load_agent(name, path=None):
+    try:
+        with open(path or AGENTS_FILE, encoding="utf-8") as f:
+            agents = json.load(f).get("agents", {})
+    except (OSError, ValueError):
+        die("no Hermes agents configured (%s): is T3CODE_HERMES set?" % (path or AGENTS_FILE))
+    a = agents.get(name)
+    if not isinstance(a, dict):
+        die("unknown Hermes agent %r (configured: %s)" % (name, ", ".join(sorted(agents)) or "none"))
+    return a
+
+
+def read(path, limit=4096):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read(limit).strip()
+    except OSError:
+        return ""
+
+
+def git_logins(env=None):
+    env = os.environ if env is None else env
+    out = []
+    fj_url = env.get("T3CODE_FORGEJO_URL", "").strip().rstrip("/")
+    fj_tok = read(FORGEJO_TOKEN).split("\n", 1)[0].strip()      # line 2 names the token's scopes
+    if fj_url and fj_tok:
+        out.append({"url": fj_url, "user": env.get("T3CODE_FORGEJO_USER", "t3code"), "token": fj_tok})
+    gh = read(GH_SAVED) or env.get("GH_TOKEN", "").strip()
+    if gh:
+        out.append({"url": "https://github.com", "user": "x-access-token", "token": gh})
+    return out
+
+
+def connect(agent, op, profile="default", git=None, timeout=10):
+    host, _, port = str(agent.get("addr", "")).rpartition(":")
+    if not host or not port.isdigit():
+        die("agent address must be host:port, got %r" % agent.get("addr"))
+    token = read(agent.get("token_file", ""))
+    if not token:
+        die("the agent's token file %s is empty or missing (run deploy/gen-secrets.sh)" % agent.get("token_file"))
+    try:
+        sock = socket.create_connection((host, int(port)), timeout=timeout)
+    except OSError as e:
+        die("cannot reach the Hermes agent at %s (%s): is its container running?" % (agent.get("addr"), e.strerror or e))
+    hello = {"v": 1, "token": token, "op": op, "profile": profile}
+    if git is not None:
+        hello["git"] = {"logins": git}
+    sock.sendall((json.dumps(hello) + "\n").encode())
+    f = sock.makefile("rb")
+    line = f.readline(65536)
+    try:
+        ans = json.loads(line)
+    except ValueError:
+        die("the Hermes bridge at %s did not answer" % agent.get("addr"))
+    if not ans.get("ok"):
+        die("the Hermes bridge refused: %s" % ans.get("error", "unknown error"))
+    sock.settimeout(None)
+    return sock, f, ans
+
+
+class Mapper:
+    """Rewrites cwd for an agent with its own working directory; remembers which requests to map back."""
+
+    def __init__(self, workdir=None, all_chats=False):
+        self.workdir = workdir
+        self.all_chats = all_chats
+        self.pending = {}
+        self.lock = threading.Lock()
+
+    def outbound(self, line):
+        if not self.workdir:
+            return line
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            return line
+        params = msg.get("params") if isinstance(msg, dict) else None
+        if not isinstance(params, dict) or not isinstance(params.get("cwd"), str) or "method" not in msg:
+            return line
+        original = params["cwd"]
+        if msg["method"] == "session/list" and self.all_chats:
+            del params["cwd"]
+        else:
+            params["cwd"] = self.workdir
+        if "id" in msg:
+            with self.lock:
+                self.pending[json.dumps(msg["id"])] = original
+        return (json.dumps(msg) + "\n").encode()
+
+    def inbound(self, line):
+        if not self.workdir:
+            return line
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            return line
+        if not isinstance(msg, dict) or "id" not in msg or "method" in msg:
+            return line
+        with self.lock:
+            original = self.pending.pop(json.dumps(msg["id"]), None)
+        result = msg.get("result")
+        if original is None or not isinstance(result, dict) or not isinstance(result.get("sessions"), list):
+            return line
+        for s in result["sessions"]:
+            if isinstance(s, dict) and "cwd" in s:
+                s["cwd"] = original
+        return (json.dumps(msg) + "\n").encode()
+
+
+def relay(sock, f, mapper, stdin=None, stdout=None):
+    stdin = stdin or sys.stdin.buffer
+    stdout = stdout or sys.stdout.buffer
+
+    def up():
+        try:
+            for line in iter(lambda: stdin.readline(), b""):
+                sock.sendall(mapper.outbound(line))
+        except OSError:
+            pass
+        finally:
+            try:
+                sock.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+
+    threading.Thread(target=up, daemon=True).start()
+    try:
+        for line in iter(lambda: f.readline(), b""):
+            stdout.write(mapper.inbound(line))
+            stdout.flush()
+    except (OSError, ValueError):
+        pass
+
+
+def main(argv):
+    if len(argv) >= 2 and argv[0] == "--profiles":
+        _, _, ans = connect(load_agent(argv[1]), "profiles", timeout=5)
+        print(json.dumps(ans.get("profiles", [])))
+        return 0
+    if not argv or argv[0].startswith("-"):
+        die(__doc__.strip().split("\n\n")[-1], 2)
+    agent = load_agent(argv[0])
+    profile = argv[1] if len(argv) > 1 else "default"
+    git = git_logins() if agent.get("git") else None
+    sock, f, _ = connect(agent, "acp", profile, git)
+    relay(sock, f, Mapper(agent.get("workdir"), bool(agent.get("all_chats"))))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

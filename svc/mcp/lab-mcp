@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""lab-mcp: the lab's MCP server (svc/mcp/README.md).
+
+  lab-mcp serve [--listen HOST:PORT]   Streamable HTTP on /mcp (the container runs this)
+  lab-mcp stdio                        JSON-RPC over stdin/stdout (a local client spawns it)
+  lab-mcp hash                         read a token on stdin, print the line for the tokens file (name:sha256)
+"""
+import argparse
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from labmcp import server  # noqa: E402
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("serve")
+    s.add_argument("--listen")
+    sub.add_parser("stdio")
+    h = sub.add_parser("hash")
+    h.add_argument("name")
+    a = ap.parse_args()
+    if a.cmd == "serve":
+        server.serve(a.listen)
+    elif a.cmd == "stdio":
+        server.stdio()
+    else:
+        tok = sys.stdin.readline().strip()
+        if len(tok) < 24:
+            sys.exit("a token of at least 24 characters on stdin")
+        print(f"{a.name}:{server.hash_token(tok)}")
+
+
+if __name__ == "__main__":
+    main()

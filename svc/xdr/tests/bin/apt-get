@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# mock apt-get: $FAKE_APT_STATE lists pending security packages, one per line; install --only-upgrade removes them
+echo "apt-get $*" >> "${FAKE_LOG:-/dev/null}"
+st=${FAKE_APT_STATE:-/dev/null}
+case " $* " in
+  *" update "*) echo "Hit:1 http://deb.debian.org/debian-security bookworm-security InRelease"; exit 0;;
+  *" -s "*upgrade*) while read -r p; do [ -n "$p" ] && echo "Inst $p [1.0-1] (1.0-2 Debian-Security:12/stable-security [amd64])"; done < "$st"; exit 0;;
+  *" install "*) shift; for a in "$@"; do case "$a" in -*) ;; install) ;; *) grep -vx -- "$a" "$st" > "$st.tmp"; mv "$st.tmp" "$st";; esac; done; echo "upgraded"; exit 0;;
+esac
+exit 0

@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+"""hermes-acp-bridge: lets T3 Code drive this Hermes agent over ACP (`hermes acp`) from another container.
+
+Runs inside a Hermes container (nousresearch/hermes-agent), as the `hermes` user, started by s6 from
+/etc/services.d/t3-acp-bridge. T3 Code's side is `lab-hermes-acp` (svc/t3code). One TCP connection is one
+`hermes [-p <profile>] acp` process: the bridge only authenticates, picks the profile and relays bytes, so
+Hermes keeps its own config, memory, skills and sessions (its HERMES_HOME and profiles).
+
+Handshake: the client's first line is JSON {"v": 1, "token": ..., "op": "acp"|"profiles", "profile": ...,
+"git": {...}}; the bridge answers one JSON line ({"ok": true, ...} or {"ok": false, "error": ...}) and, for
+"acp", relays ACP from then on. The token is compared in constant time with the one file mounted for this
+agent alone (LAB_ACP_TOKEN_FILE); a wrong or missing token gets nothing but an error line. Git credentials in
+"git" are taken only when this container says so (LAB_ACP_GIT=1): they are written to one 0600 file on a
+tmpfs that the agent's git reads (credential store), never to the environment or a log.
+
+Stdlib only (Python 3.8+), no third-party code: it runs with the Hermes image's own Python.
+"""
+import hmac
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import urllib.parse
+
+VERSION = 1
+PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+TOKEN_RE = re.compile(r"^[A-Za-z0-9._~+/=-]{1,512}$")
+HOST_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$")
+USER_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+MAX_LINE = 64 * 1024
+
+
+def log(msg):
+    print("[t3-acp-bridge] " + msg, file=sys.stderr, flush=True)
+
+
+def env(name, default=""):
+    return os.environ.get(name, default).strip()
+
+
+def hermes_home():
+    return env("HERMES_HOME", "/opt/data")
+
+
+def read_token(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            tok = f.read().strip()
+    except OSError:
+        return ""
+    return tok if len(tok) >= 32 else ""   # an empty or short file means the bridge is off
+
+
+def profiles(home=None):
+    """The default profile plus every named one Hermes has (HERMES_HOME/profiles/<name>)."""
+    root = os.path.join(home or hermes_home(), "profiles")
+    names = []
+    try:
+        for name in sorted(os.listdir(root)):
+            if PROFILE_RE.match(name) and name != "default" and os.path.isdir(os.path.join(root, name)):
+                names.append(name)
+    except OSError:
+        pass
+    return ["default"] + names
+
+
+def command(profile, binary=None):
+    # always -p, also for the default: a profile made sticky with `hermes profile use` must not redirect it
+    return [binary or env("LAB_ACP_HERMES", "hermes"), "-p", profile, "acp"]
+
+
+def profile_home(profile, home=None):
+    root = home or hermes_home()
+    return root if profile == "default" else os.path.join(root, "profiles", profile)
+
+
+ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+ENV_VALUE_RE = re.compile(r"^[A-Za-z0-9._~+/=:@-]{1,512}$")
+
+
+def sync_env(path, names, environ=None):
+    """A named Hermes profile reads its secrets from its own .env only (never the process environment): copy the
+    container's values of `names` (LAB_ACP_SYNC_ENV) into it, so every profile, made now or later, reaches OmniRoute
+    with this agent's key, and a rotated key follows. Other lines are kept; the file stays 0600."""
+    environ = os.environ if environ is None else environ
+    want = {n: environ.get(n, "") for n in names if ENV_NAME_RE.match(n) and ENV_VALUE_RE.match(environ.get(n, ""))}
+    if not want:
+        return False
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        lines = []
+    out, seen = [], set()
+    for line in lines:
+        name = line.split("=", 1)[0].strip() if "=" in line and not line.lstrip().startswith("#") else ""
+        if name in want:
+            if name not in seen:
+                out.append("%s=%s" % (name, want[name]))
+                seen.add(name)
+            continue
+        out.append(line)
+    out += ["%s=%s" % (n, v) for n, v in want.items() if n not in seen]
+    if out == lines:
+        return False
+    tmp = path + ".lab-tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")
+    os.replace(tmp, path)
+    return True
+
+
+def git_store_lines(git):
+    """credential-store lines for the forwarded forge logins; anything malformed is dropped."""
+    out = []
+    if not isinstance(git, dict):
+        return out
+    for entry in git.get("logins", [])[:8] if isinstance(git.get("logins"), list) else []:
+        if not isinstance(entry, dict):
+            continue
+        url, user, token = str(entry.get("url", "")), str(entry.get("user", "")), str(entry.get("token", ""))
+        try:
+            u = urllib.parse.urlsplit(url)
+        except ValueError:
+            continue
+        if u.scheme not in ("http", "https") or not HOST_RE.match(u.netloc or "") or u.username or u.password:
+            continue
+        if not USER_RE.match(user) or not TOKEN_RE.match(token):
+            continue
+        out.append("%s://%s:%s@%s" % (u.scheme, urllib.parse.quote(user, safe=""),
+                                      urllib.parse.quote(token, safe=""), u.netloc))
+    return out
+
+
+def write_git(git, path):
+    lines = git_store_lines(git)
+    d = os.path.dirname(path)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("".join(line + "\n" for line in lines))
+    os.replace(tmp, path)
+    return len(lines)
+
+
+def read_line(conn):
+    buf = b""
+    while b"\n" not in buf:
+        chunk = conn.recv(4096)
+        if not chunk:
+            return None
+        buf += chunk
+        if len(buf) > MAX_LINE:
+            return None
+    line, rest = buf.split(b"\n", 1)
+    return line, rest
+
+
+def reply(conn, obj):
+    conn.sendall((json.dumps(obj) + "\n").encode())
+
+
+class Bridge:
+    def __init__(self, token, max_sessions=8, git_file=None, allow_git=False, binary=None, home=None, sync=()):
+        self.token = token
+        self.sync = tuple(sync)
+        self.slots = threading.BoundedSemaphore(max_sessions)
+        self.git_file = git_file
+        self.allow_git = allow_git
+        self.binary = binary
+        self.home = home
+
+    def authorised(self, offered):
+        if not isinstance(offered, str) or not self.token:
+            return False
+        return hmac.compare_digest(offered.encode(), self.token.encode())
+
+    def handle(self, conn):
+        try:
+            conn.settimeout(10)
+            got = read_line(conn)
+            if got is None:
+                return
+            line, rest = got
+            try:
+                hello = json.loads(line)
+            except ValueError:
+                return reply(conn, {"ok": False, "error": "bad handshake"})
+            if not isinstance(hello, dict) or hello.get("v") != VERSION:
+                return reply(conn, {"ok": False, "error": "unsupported version"})
+            if not self.authorised(hello.get("token")):
+                log("refused a connection: wrong token")
+                return reply(conn, {"ok": False, "error": "unauthorised"})
+            op = hello.get("op")
+            known = profiles(self.home)
+            if op == "profiles":
+                return reply(conn, {"ok": True, "profiles": known})
+            if op != "acp":
+                return reply(conn, {"ok": False, "error": "unknown op"})
+            profile = hello.get("profile") or "default"
+            if profile not in known:
+                return reply(conn, {"ok": False, "error": "no such profile"})
+            if not self.slots.acquire(blocking=False):
+                return reply(conn, {"ok": False, "error": "too many sessions"})
+            try:
+                if self.allow_git and self.git_file and "git" in hello:
+                    write_git(hello.get("git"), self.git_file)
+                if self.sync:
+                    sync_env(os.path.join(profile_home(profile, self.home), ".env"), self.sync)
+                conn.settimeout(None)
+                self.relay(conn, profile, rest)
+            finally:
+                self.slots.release()
+        except OSError:
+            pass
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def relay(self, conn, profile, pending):
+        proc = subprocess.Popen(command(profile, self.binary), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                cwd=self.home or hermes_home(), start_new_session=True)
+        reply(conn, {"ok": True, "profile": profile})
+        log("session started (profile %s)" % profile)
+
+        def to_agent():
+            try:
+                if pending:
+                    proc.stdin.write(pending)
+                    proc.stdin.flush()
+                while True:
+                    data = conn.recv(65536)
+                    if not data:
+                        break
+                    proc.stdin.write(data)
+                    proc.stdin.flush()
+            except (OSError, ValueError):
+                pass
+            finally:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+
+        t = threading.Thread(target=to_agent, daemon=True)
+        t.start()
+        try:
+            while True:
+                data = proc.stdout.read1(65536) if hasattr(proc.stdout, "read1") else proc.stdout.read(65536)
+                if not data:
+                    break
+                conn.sendall(data)
+        except OSError:
+            pass
+        finally:
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            stop(proc)
+            log("session ended (profile %s)" % profile)
+
+
+def stop(proc, grace=5):
+    if proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(grace)
+    except (OSError, subprocess.TimeoutExpired):
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        proc.wait()
+
+
+def serve(bridge, host, port, ready=None):
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind((host, port))
+    srv.listen(16)
+    if ready is not None:
+        ready(srv.getsockname()[1])
+    while True:
+        conn, _ = srv.accept()
+        threading.Thread(target=bridge.handle, args=(conn,), daemon=True).start()
+
+
+def idle():
+    # s6 restarts a service that exits: wait instead, so an off bridge costs nothing
+    threading.Event().wait()
+
+
+def main():
+    if env("LAB_ACP", "0").lower() not in ("1", "true", "yes", "on"):
+        log("off (LAB_ACP is not 1)")
+        idle()
+        return 0
+    token = read_token(env("LAB_ACP_TOKEN_FILE", "/run/secrets/t3_acp_token"))
+    if not token:
+        log("no token (LAB_ACP_TOKEN_FILE empty or missing): the bridge stays off")
+        idle()
+        return 0
+    port = int(env("LAB_ACP_PORT", "9180"))
+    bridge = Bridge(token, max_sessions=int(env("LAB_ACP_MAX_SESSIONS", "8")),
+                    git_file=env("LAB_ACP_GIT_FILE", "/run/lab-git/credentials"),
+                    allow_git=env("LAB_ACP_GIT", "0") == "1",
+                    sync=[n for n in re.split(r"[,\s]+", env("LAB_ACP_SYNC_ENV")) if n])
+    log("listening on :%d (git credentials %s)" % (port, "accepted" if bridge.allow_git else "refused"))
+    serve(bridge, env("LAB_ACP_HOST", "0.0.0.0"), port)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

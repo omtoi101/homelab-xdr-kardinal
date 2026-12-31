@@ -1,0 +1,39 @@
+# hermes-omni starting config: copied into the data volume on FIRST start only (svc/hermes-omni/seed.sh).
+# After that, change it with `docker compose exec hermes-omni hermes config set KEY VALUE`.
+
+model:
+  # An OmniRoute combo or model id. t2-brain = your largest local model, then the next; Hermes needs >= 64K, so not
+  # t0-fast. `agent-brain` = a combo with a hosted long-context model. Claude: "t3-sonnet".
+  default: "t2-brain"
+  provider: "custom"
+  base_url: "http://hermes-omni-relay:20128/v1"   # the relay; the key comes from OPENAI_API_KEY (= OMNIROUTE_KEY)
+  context_length: 200000                         # brain's window is 256K. While the desktop is off, t2-brain falls back
+                                                 # to a smaller window: prompts over that fail there instead of compacting
+
+# Compaction on slow local GPUs (svc/hermes-omni/README.md, "Long sessions"): Hermes summarises the middle of a session
+# at 75% of context_length (150K tokens here). Reading that much takes a consumer GPU minutes before the first
+# token, so Hermes' defaults (a 120 s summary request, 120 s of silence) gave up and retried. Same summariser, same
+# model: only the waits are longer and one summary runs at a time (a single-slot GPU would queue a second anyway).
+compression:
+  context_timeout_seconds: 900
+  context_total_ceiling_seconds: 1500
+auxiliary:
+  compression:
+    provider: "auto"          # = the main model above
+    model: ""
+    timeout: 900
+    max_concurrency: 1
+
+# OmniRoute's own MCP server (a manage-scoped key may use /api/mcp/ from off-host). It is off in OmniRoute
+# (Endpoints page): set enabled to true once it is on. Management works over the REST API without it.
+mcp_servers:
+  omniroute:
+    enabled: false
+    url: "http://hermes-omni-relay:20128/api/mcp/stream"
+    headers:
+      Authorization: "Bearer ${OMNIROUTE_KEY}"
+    timeout: 60
+    connect_timeout: 30
+
+terminal:
+  backend: "local"     # runs inside this container only

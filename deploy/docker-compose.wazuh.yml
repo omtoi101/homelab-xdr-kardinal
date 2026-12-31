@@ -1,0 +1,36 @@
+# Let labxdr read the Wazuh indexer's alerts (docs/WAZUH.md). Read-only: two Wazuh users with
+# read-only roles, TLS checked against Wazuh's own root CA. Enable it in .env, once the users and the CA exist:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.wazuh.yml
+#   secrets/wazuh_indexer_password   the indexer user's password (read + search on wazuh-alerts-4.x-*)
+#   secrets/wazuh_api_password       the manager API user's password (role readonly)
+#   (mode 644 like the other files there: labxdr runs as uid 10002; the secrets dir itself is 0700)
+#   LAB_WAZUH_CA=/path/to/root-ca.pem   (wazuh-docker: single-node/ or multi-node/, config/wazuh_indexer_ssl_certs/root-ca.pem)
+# and in labxdr's config file (deploy/config/labxdr.config.json, "wazuh"): indexer_url, user, manager_url, api_user,
+# dashboard_url, aliases. Then turn "Read Wazuh's alerts" on in the console (Settings, Threat detection).
+# TLS checks the host name: use the name in the indexer's certificate (wazuh-docker: wazuh.indexer single-node, wazuh1.indexer multi-node) in indexer_url,
+# and map it to the address here with LAB_WAZUH_INDEXER_IP (and the manager's, wazuh.manager or wazuh.master, with LAB_WAZUH_MANAGER_IP).
+# With profile https, Caddy also serves Wazuh's dashboard (https://LAB_BIND:5601, wazuh.LAB_TLS_DOMAIN), checking its
+# certificate against the same root CA; the dashboard itself then needs no LAN port (wazuh-docker: "127.0.0.1:5601:5601").
+services:
+  caddy:
+    volumes:
+      - ./caddy/wazuh.caddy:/etc/caddy/overlay/wazuh.caddy:ro
+      - ${LAB_WAZUH_CA:?set LAB_WAZUH_CA to the Wazuh root CA (root-ca.pem)}:/etc/caddy/wazuh-root-ca.pem:ro
+    ports:
+      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_WAZUH:-5601}:5601"
+    networks: [default, wazuh]
+  labxdr:
+    volumes:
+      - ${LAB_SECRETS_DIR:-./secrets}/wazuh_indexer_password:/run/secrets/wazuh_indexer_password:ro
+      - ${LAB_SECRETS_DIR:-./secrets}/wazuh_api_password:/run/secrets/wazuh_api_password:ro
+      - ${LAB_WAZUH_CA:?set LAB_WAZUH_CA to the Wazuh root CA (root-ca.pem)}:/etc/labxdr/wazuh-root-ca.pem:ro
+    extra_hosts:
+      - "wazuh1.indexer:${LAB_WAZUH_INDEXER_IP:?set LAB_WAZUH_INDEXER_IP to the address of your Wazuh indexer}"
+      - "wazuh.indexer:${LAB_WAZUH_INDEXER_IP:?set LAB_WAZUH_INDEXER_IP to the address of your Wazuh indexer}"      # single-node
+      - "wazuh.master:${LAB_WAZUH_MANAGER_IP:?set LAB_WAZUH_MANAGER_IP to the address of your Wazuh manager}"
+      - "wazuh.manager:${LAB_WAZUH_MANAGER_IP:?set LAB_WAZUH_MANAGER_IP to the address of your Wazuh manager}"      # single-node
+
+networks:
+  wazuh:
+    external: true
+    name: ${LAB_WAZUH_NETWORK:-multi-node_default}   # wazuh-docker's network (single-node_default for single-node); only Caddy joins it

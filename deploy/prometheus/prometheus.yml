@@ -1,0 +1,47 @@
+# Prometheus for the unified stack (deploy/). Scrapes the in-compose services by their compose DNS names.
+# The alert rules are the lab's own (mounted from svc/xdr/telemetry/prometheus/rules).
+#
+# To also scrape the LAN exporters (llama-server --metrics, node_exporter, windows_exporter, cAdvisor) that live on
+# the real hosts, add svc/xdr/telemetry/prometheus/scrape-lab.yml via scrape_config_files and drop its `labxdr` job
+# (defined here already) -- see deploy/README.md, "Scraping the LAN hosts".
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+alerting:
+  alertmanagers:
+    - static_configs: [{targets: ["alertmanager:9093"]}]
+
+rule_files: [/etc/prometheus/rules/*.yml, /etc/prometheus/rules-stack/*.yml]
+
+scrape_configs:
+  # The stack's own targets carry no host label (the stack may run on any host): their alerts read "lab". Series
+  # that agents relay keep their own host label (honor_labels). Grafana's Lab server finds the stack host by its labxdr container.
+  - job_name: prometheus
+    static_configs: [{targets: ["localhost:9090"]}]
+
+  # The XDR controller: labxdr_* state and the lab_* host/GPU/service stats relayed by every agent. Bearer-gated:
+  # the token is in a file (0644 in a 0700 dir: Prometheus runs as nobody) that gen-secrets.sh writes from LABXDR_METRICS_TOKEN.
+  - job_name: labxdr
+    scrape_interval: 60s
+    authorization: {credentials_file: /etc/prometheus/secrets/labxdr_metrics}
+    static_configs: [{targets: ["labxdr:8787"]}]
+    honor_labels: true
+
+  # The dashboard's own health/usage counters. Its /metrics needs LAB_DASHBOARD_TOKEN when that is set; gen-secrets.sh
+  # writes it (or a placeholder the open API ignores) to this file.
+  - job_name: dashboard
+    authorization: {credentials_file: /etc/prometheus/secrets/dashboard_metrics}
+    static_configs: [{targets: ["dashboard:8089"]}]
+
+  # The admin panel (profile admin): lab_stack_* health for every service, including those without a /metrics.
+  # Found by DNS, so without the profile there is no target at all (instead of one that is always down).
+  - job_name: admin
+    authorization: {credentials_file: /etc/prometheus/secrets/admin_metrics}
+    dns_sd_configs: [{names: [admin], type: A, port: 8090, refresh_interval: 30s}]
+
+  # The monitoring services themselves (all in the core profile)
+  - job_name: grafana
+    static_configs: [{targets: ["grafana:3000"]}]
+  - job_name: loki
+    static_configs: [{targets: ["loki:3100"]}]

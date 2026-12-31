@@ -1,0 +1,3 @@
+{"template-id":"wp-xmlrpc","info":{"name":"WordPress XML-RPC","severity":"medium"},"host":"http://192.168.1.10:8030","matched-at":"http://192.168.1.10:8030/xmlrpc.php"}
+{"template-id":"exposed-docker-api","info":{"name":"Docker API exposed","severity":"critical"},"host":"192.168.1.20:2375","matched-at":"http://192.168.1.20:2375/version"}
+not json

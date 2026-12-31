@@ -1,0 +1,22 @@
+#!/bin/bash
+a="$*"
+case "$1" in
+ info) if [[ "$a" == *--format* ]]; then if [[ "$a" == "info --format {{.ServerVersion}}" ]]; then echo 27.3.1; else echo "Server 27.3.1 | storage overlay2 | cgroup systemd v2 | runtimes nvidia runc | rootless-opts: [name=seccomp] | live-restore false | logdriver json-file"; fi; fi; exit 0;;
+ ps) if [[ "$a" == *"compose.project"* ]]; then printf 'omniroute\tomniroute\tUp 2 days\tdiegosouzapw/omniroute:latest\nlitellm-proxy\tlab\tUp 1 day\tghcr.io/berriai/litellm\n'; elif [[ "$a" == *"-aq"* ]]; then echo aaa; echo bbb; echo ccc; elif [[ "$a" == *"-q"* ]]; then echo aaa; echo bbb; elif [[ "$a" == *"{{.Names}}"* && "$a" != *table* ]]; then echo omniroute; echo litellm-proxy; echo llama-pve; elif [[ "$a" == "ps --format {{.Image}}" ]]; then echo diegosouzapw/omniroute:latest; echo ghcr.io/berriai/litellm:main-stable; echo registry.lan:5000/lab/open-webui@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef; else printf 'NAMES\tIMAGE\tSTATUS\tPORTS\nomniroute\tdiegosouzapw/omniroute:latest\tUp 2 days\t0.0.0.0:20128->20128\n'; fi;;
+ inspect)
+   id="${@: -1}"
+   if [[ "$a" == *Config.Env* ]]; then
+     case $id in aaa) printf 'REQUIRE_API_KEY=false\nAPP_BIND_HOST=0.0.0.0\nOMNIROUTE_SECRET=abcdef123456\n';; bbb) printf 'FOO=bar\n';; *) printf 'X=1\n';; esac
+   else
+     case $id in
+      aaa) echo "/omniroute|diegosouzapw/omniroute:latest|priv=false|user=|net=bridge|pid=|cap=[]|mem=0|ro=false|rst=always|restarts=0|oom=false|state=running|health=healthy|binds=[/home/u/omniroute/data:/data /var/run/docker.sock:/var/run/docker.sock]|ports=20128/tcp>ALL:20128 |compose=/home/u/omniroute/docker-compose.yml";;
+      bbb) echo "/litellm-proxy|ghcr.io/berriai/litellm:main-stable|priv=true|user=1000|net=host|pid=|cap=[NET_ADMIN]|mem=2147483648|ro=false|rst=always|restarts=5|oom=true|state=running|health=unhealthy|binds=[]|ports=6379/tcp>ALL:6379 |compose=";;
+      ccc) echo "/llama-pve|ghcr.io/ggml-org/llama.cpp:server-cuda|priv=false|user=|net=bridge|pid=|cap=[]|mem=0|ro=false|rst=no|restarts=0|oom=false|state=exited|health=|binds=[]|ports=|compose=";;
+     esac; fi;;
+ logs) case "$a" in *llama-pve*) echo "CUDA error: out of memory"; echo "eval time = 1000 ms / 20 runs (50 ms per token, 20.0 tokens per second)";; *) echo "2026-11-22T10:00:00 ERROR connection refused to 10.0.0.1:5432"; echo "2026-11-22T10:00:05 ERROR connection refused to 10.0.0.1:5432"; echo "info all good";; esac;;
+ exec) echo 1.82.8;;
+ compose) if [[ "$a" == *" ls"* ]]; then echo "NAME STATUS"; echo "omniroute running(2)"; else echo 'WARN[0000] The "OMNIROUTE_KEY" variable is not set. Defaulting to a blank string.'; fi;;
+ system) if [[ "$a" == *"df -v"* ]]; then printf 'Images space usage:\n\nLocal Volumes space usage:\n\nVOLUME NAME LINKS SIZE\nopenwebui 1 2.1GB\nBuild cache usage: 0B\n'; else echo "TYPE TOTAL SIZE"; echo "Images 3 4.2GB"; fi;;
+ stats) printf 'omniroute\t1.2%%\t500MiB / 15GiB\t3%%\t1MB / 2MB\t0B / 4MB\t12\nlitellm-proxy\t55.0%%\t1.9GiB / 2GiB\t95%%\t3MB / 4MB\t1MB / 1MB\t40\n';;
+ network) echo "bridge (bridge)"; echo "host (host)";;
+esac

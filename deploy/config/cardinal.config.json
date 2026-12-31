@@ -1,0 +1,19 @@
+{
+  "_about": "svc/cardinal, the lab's AI fixer. Endpoints and tiers live here and in deploy/.env only. README: svc/cardinal/README.md.",
+  "listen": "0.0.0.0:8097",
+  "every_minutes": 15,
+  "xdr": {"base": "http://labxdr:8787"},
+  "cve": {"enabled": true, "base": "http://cve-intel:8080", "fresh_hours": 72, "min_cvss": 7.0},
+  "watchlist": "/var/lib/lab/watchlist/watchlist.lab.yaml",
+  "outbox": "/var/lib/lab-cardinal/outbox/proposals.json",
+  "ai": {
+    "tiers": {"fast": ["t0-fast", "t1-long"], "plan": ["t2-brain", "t1-long"], "escalate": ["t3-haiku"]},
+    "_tiers_note": "OmniRoute combos, tried in order. fast: CVE relevance yes/no and fix reports. plan: fix plans. escalate: Claude, only for a HIGH case the local tiers failed on twice, masked, at most escalate_daily_calls a day.",
+    "escalate_daily_calls": 6,
+    "cases_per_call": 4,
+    "max_calls_per_pass": 8,
+    "max_input_chars": 5000,
+    "cache_days": 7
+  },
+  "notify": {"enabled": true, "min_severity": "MED", "reports": true}
+}

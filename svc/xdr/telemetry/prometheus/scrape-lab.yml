@@ -1,0 +1,26 @@
+# Scrape jobs for the lab. Merge these entries under `scrape_configs:` of your prometheus.yml
+# The addresses are examples: put your own. Secrets live in files, never in this config:
+#   /etc/prometheus/secrets/labxdr_metrics   = LABXDR_METRICS_TOKEN of the controller
+#   /etc/prometheus/secrets/llama_<host>     = that llama-server's --api-key
+# Mount /etc/prometheus/secrets read-only into the container (mode 600, owned by the prometheus uid).
+scrape_configs:
+  - job_name: labxdr                       # XDR state + host/GPU stats relayed by every agent (Linux, Proxmox, Windows)
+    scrape_interval: 60s
+    authorization: {credentials_file: /etc/prometheus/secrets/labxdr_metrics}
+    static_configs: [{targets: ["192.168.1.10:8787"]}]
+    honor_labels: true                      # keep the agents' host="" label
+
+  - job_name: llamacpp-gpu1               # llama-server --metrics; /metrics needs the key when --api-key is set
+    authorization: {credentials_file: /etc/prometheus/secrets/llama_gpu1}
+    static_configs: [{targets: ["192.168.1.20:8080"], labels: {host: gpu1}}]
+  - job_name: llamacpp-desktop
+    authorization: {credentials_file: /etc/prometheus/secrets/llama_desktop}
+    static_configs: [{targets: ["192.168.1.40:8080"], labels: {host: desktop}}]
+
+  # Optional, richer per-host metrics (exporters/): node_exporter on Linux, windows_exporter on the desktop, cAdvisor on homeserver.
+  - job_name: node
+    file_sd_configs: [{files: [/etc/prometheus/targets/node.json]}]
+  - job_name: windows
+    static_configs: [{targets: ["192.168.1.40:9182"], labels: {host: desktop}}]
+  - job_name: cadvisor
+    static_configs: [{targets: ["192.168.1.10:8081"], labels: {host: homeserver}}]

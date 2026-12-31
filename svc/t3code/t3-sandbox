@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# t3-sandbox: T3 Code's "Binary path" for the lab's sandboxed Claude instances (sbx-*). T3 runs it exactly as it would
+# run `claude`; it runs Claude Code in a throwaway container on the sandbox's own Docker daemon (DOCKER_HOST, the
+# t3-sandbox Docker-in-Docker service, never the host's daemon) with only this thread's project and Claude's
+# config dir mounted.
+#
+#   t3-sandbox [claude args...]   run one Claude Code session in a fresh container (stdin/stdout pass straight through)
+#   t3-sandbox --prepare          build the sandbox image if missing, remove containers a crash left behind
+#   t3-sandbox --check            say whether the sandbox daemon answers
+set -euo pipefail
+
+IMAGE="${T3_SANDBOX_IMAGE:-lab-t3-sandbox:local}"
+CONTEXT="${T3_SANDBOX_CONTEXT:-/usr/local/share/lab-t3code/sandbox}"
+LABEL="lab.t3code.sandbox=1"
+T3HOME="${T3CODE_HOME:-/var/lib/t3code}"
+# Only these trees may be mounted into a sandbox: the projects and T3's own worktrees.
+ROOTS="${T3_SANDBOX_ROOTS:-/work:$T3HOME/worktrees}"
+
+die() { printf 't3-sandbox: %s\n' "$*" >&2; exit 2; }
+[ -n "${DOCKER_HOST:-}" ] || die "DOCKER_HOST is not set: the sandbox is off (compose profile t3-sandbox)"
+
+inside_roots() {  # inside_roots PATH -> 0 if PATH is one of ROOTS or below one
+  local p r; p="$(realpath -m -- "$1")"
+  IFS=: read -r -a _roots <<<"$ROOTS"
+  for r in "${_roots[@]}"; do
+    r="$(realpath -m -- "$r")"
+    case "$p/" in "$r"/*) return 0 ;; esac
+  done
+  return 1
+}
+
+case "${1:-}" in
+  --check)
+    docker version --format '{{.Server.Version}}' >/dev/null 2>&1 && { echo "sandbox daemon: up"; exit 0; }
+    echo "sandbox daemon: not answering ($DOCKER_HOST)"; exit 1 ;;
+  --prepare)
+    for _ in $(seq 1 30); do docker version >/dev/null 2>&1 && break; sleep 2; done
+    docker version >/dev/null 2>&1 || die "the sandbox daemon at $DOCKER_HOST does not answer"
+    left="$(docker ps -aq --filter "label=$LABEL")"
+    [ -z "$left" ] || docker rm -f $left >/dev/null 2>&1 || true
+    if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+      echo "t3-sandbox: building $IMAGE (first start; a few minutes)" >&2
+      docker build -q -t "$IMAGE" --label "$LABEL" \
+        --build-arg "CLAUDE_CODE_VERSION=$(claude --version 2>/dev/null | awk '{print $1}')" "$CONTEXT" >/dev/null
+    fi
+    echo "t3-sandbox: ready ($IMAGE)" >&2
+    exit 0 ;;
+  -v|--version)
+    exec claude "$@" ;;                  # the same pinned version as the image: no container for a version probe
+esac
+
+cwd="$(pwd -P)"
+inside_roots "$cwd" || die "refusing to sandbox $cwd: only $ROOTS can be mounted"
+docker image inspect "$IMAGE" >/dev/null 2>&1 || "$0" --prepare
+
+mounts=(-v "$cwd:$cwd")
+# A worktree's .git points at its main repository: mount that too, or git cannot work inside the sandbox.
+if common="$(git -C "$cwd" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
+  top="$(dirname "$common")"
+  case "$cwd/" in "$top"/*) ;; *) inside_roots "$top" && mounts+=(-v "$top:$top") ;; esac
+fi
+if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
+  # resolved first: a `..` must not walk out to T3's own userdata (paired devices, the key)
+  cfg="$(realpath -m -- "$CLAUDE_CONFIG_DIR")"
+  case "$cfg/" in "$(realpath -m -- "$T3HOME/claude")"/?*/) ;; *) inside_roots "$cfg" || die "refusing to mount CLAUDE_CONFIG_DIR $CLAUDE_CONFIG_DIR" ;; esac
+  mkdir -p "$cfg"
+  export CLAUDE_CONFIG_DIR="$cfg"       # the container sees only the resolved path
+  mounts+=(-v "$cfg:$cfg")
+fi
+
+# Pass Claude's own settings through by name (docker reads each value from this environment: nothing on argv).
+envs=()
+while IFS='=' read -r name _; do
+  case "$name" in
+    ANTHROPIC_*|CLAUDE_*|CLAUDECODE|API_TIMEOUT_MS|API_FORCE_IDLE_TIMEOUT|MAX_THINKING_TOKENS|DISABLE_*|MCP_*|BASH_DEFAULT_TIMEOUT_MS|BASH_MAX_TIMEOUT_MS|ENABLE_*|DEBUG|NO_COLOR)
+      envs+=(-e "$name") ;;
+  esac
+done < <(env)
+
+# On the rootless daemon the session runs as root inside (T3_SANDBOX_USER=0:0), which is uid 1000 on the volumes and
+# nothing on the host; elsewhere as the caller's own uid. IS_SANDBOX lets Claude Code's bypass mode run as that root.
+user="${T3_SANDBOX_USER:-$(id -u):$(id -g)}"
+if [ "${user%%:*}" = 0 ]; then
+  case " $(docker info -f '{{range .SecurityOptions}}{{.}} {{end}}' 2>/dev/null) " in
+    *" name=rootless "*) ;;
+    *) die "T3_SANDBOX_USER=$user needs a rootless daemon (image docker:*-dind-rootless); this one is not: refusing" ;;
+  esac
+fi
+exec docker run --rm -i --init --label "$LABEL" --name "t3sb-$$-${RANDOM}" \
+  --user "$user" -w "$cwd" "${mounts[@]}" "${envs[@]}" -e IS_SANDBOX=1 \
+  -e HOME=/home/agent --tmpfs "/home/agent:uid=${user%%:*},gid=${user##*:},mode=0700" \
+  --cap-drop ALL --security-opt no-new-privileges --pids-limit "${T3_SANDBOX_PIDS:-512}" \
+  --memory "${T3_SANDBOX_MEMORY:-4g}" --cpus "${T3_SANDBOX_CPUS:-2}" \
+  "$IMAGE" claude "$@"

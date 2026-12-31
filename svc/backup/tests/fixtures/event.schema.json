@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "lab.event/1",
+  "title": "lab.event/1: something happened (the bus envelope)",
+  "description": "Appended as one JSON object per line to $LAB_SPOOL/events-YYYYMMDD.jsonl. Producers never talk to consumers directly.",
+  "type": "object",
+  "required": ["schema", "id", "ts", "source", "type"],
+  "properties": {
+    "schema": {"const": "lab.event/1"},
+    "id": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+    "ts": {"type": "string", "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d"},
+    "source": {"enum": ["audit", "cve-intel", "pentest", "backup", "gateway", "control", "bridge", "bug-bounty", "securehome"]},
+    "type": {"enum": ["finding.opened", "finding.resolved", "finding.changed", "cve.matched", "scan.completed", "backup.completed", "backup.failed", "action.proposed", "action.approved", "action.executed", "action.failed", "action.rejected", "recon.completed", "alert.raised"]},
+    "severity": {"enum": ["HIGH", "MED", "LOW", "INFO"]},
+    "host": {"type": "string"},
+    "subject": {"type": "string"},
+    "data": {"type": "object"}
+  }
+}

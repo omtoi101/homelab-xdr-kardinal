@@ -1,0 +1,11 @@
+{
+  "_comment": "/etc/labagent/policy.json: what THIS host's agent may do, whatever the controller asks. Remove a verb to forbid it here.",
+  "allow_verbs": ["file.chmod", "container.restart", "host.update.security", "config.change"],
+  "playbooks": ["sshd.dropin", "backup.schedule"],
+  "max_tier": 2,
+  "require_approval_from_tier": 1,
+  "protected_units": ["ssh", "sshd", "labagent", "networking", "systemd-networkd", "systemd-resolved", "NetworkManager", "pve-cluster", "pvedaemon", "pveproxy"],
+  "protected_containers": ["pihole", "wg-easy", "cloudflared-tunnel"],
+  "_auto_update": "true: the agent replaces its own files (agent, audit, backup scripts) with the bundle baked into labxdr's image; false: only when you run the installer (--no-auto-update)",
+  "auto_update": true
+}
