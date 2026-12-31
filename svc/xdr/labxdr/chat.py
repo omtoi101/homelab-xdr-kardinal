@@ -103,7 +103,7 @@ def describe(rec):
     if rec.get("reactable", True):
         lines.append(("Approve", f"react ✅ to run it once, ❌ to reject (urgent) · or decide in the console{': ' + url if url else ''} · code {rec['code']} · expires {rec.get('expires_utc', '?')}"))
     else:
-        lines.append(("Decide", f"in the console{': ' + url if url else ''} (Needs you) · expires {rec.get('expires_utc', '?')} · CLI code {rec['code']}"))
+        lines.append(("Decide", f"in the console{': ' + url if url else ''} ({'Lab changes' if rec.get('lane') == 'lab' else 'Needs you'}) · expires {rec.get('expires_utc', '?')} · CLI code {rec['code']}"))
     return title, lines
 
 

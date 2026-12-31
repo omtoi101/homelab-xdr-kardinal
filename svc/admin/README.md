@@ -11,7 +11,8 @@ whatever the device prefers; the *Light* button beside *Sign out* switches it, r
 | **Status** | The main page: every host's current temperatures (sensors and GPU), CPU, memory, fullest disk, uptime, findings and backups, from the agents' latest reports; what needs you; alerts firing; services. No charts here: each host links to its graphs in Grafana (*Lab hosts*, *Lab server*) |
 | **Hosts** | The same as a table (search, sort), *Audit now* per host, and *Run an analysis cycle*. Each host has its own page: current values, findings, what waits for you, its CVEs, backups, recent activity and its Grafana graphs |
 | **Resources** | Storage, RAM and bloat on every host (labxdr's `/api/v1/resources`): what can be freed in total, the next disk to fill up, and the host with the least RAM. Then one table of recommendations across hosts, each with its severity, the space it frees, its risk (safe / review / careful) and the command to run yourself (a copy button). Per host: disks with a full-in-N-days forecast, RAM and swap, the top memory holders and every place measured. It never deletes anything; MED and HIGH also wait in *Needs you* |
-| **Needs you** | Every XDR fix waiting for a decision, in full: the finding, the exact change, why, how it is undone, the advisory AI note. **Approve and run**, **Reject** or **Roll back** here: each decision asks for your password again. Below, what was decided in the last 7 days and how it went |
+| **Lab changes** | What *you* changed in the console and a host still has to carry out (today: Backups), in plain words, with the same password, **Approve and run**, **Reject** and **Undo**. A change that is set again later is asked again. Kept apart from security fixes by what caused it (`lane` in labxdr's review), never by severity or verb |
+| **Needs you** | Security fixes only: every XDR fix waiting for a decision, in full: the finding, the exact change, why, how it is undone, the advisory AI note. **Approve and run**, **Reject** or **Roll back** here: each decision asks for your password again. Below, what was decided in the last 7 days and how it went |
 | **Activity** | The XDR activity log (filter by host, kind, severity) and the lab.event/1 feed of every producer |
 | **Security** | *Findings*: every finding on every host (filter by severity, search, sort). *CVEs*: cve-intel's database (search, tier, severity, known exploited, watched only; each CVE's description, scores, affected versions and fix, sources), and which watched CVEs match a host's software. *CVE sources*: each cve-intel source's state and, when misconfigured, why. cve-intel's own UI is not needed |
 | **Backups** | Per host: Claude Code, full home, desktop look and home sync (off, on, or on a schedule of its own) with each host's state; **Make source** picks the host whose desktop look the others copy; what's included (sync folders, excludes); schedules and retention; sizes (home, sync folders, last runs, each repository on the server); a read-only explorer of every snapshot (admin role, every folder opened is audited) |
@@ -19,6 +20,17 @@ whatever the device prefers; the *Light* button beside *Sign out* switches it, r
 | **Services** | Restart, stop and start each service of the stack, and read its recent logs (secrets redacted). Optional services (e.g. `hermes-omni`) have **Turn on** / **Turn off**: off is a choice, never a problem or an alert, and turning one on starts its companions first |
 | **Settings** | labxdr's and the dashboard's operational settings: where each value comes from, preview, save, save and restart, history, restore |
 | **Audit log** | Everything anyone did here (sign-ins, decisions, saves, restarts, denied attempts), hash-chained |
+
+## Accessibility
+
+Every page meets WCAG 2.2 A and AA in both themes and at phone width, and `tests/browser.mjs` keeps it so (axe-core in a real
+browser, plus the keyboard, focus and announcements). When you change the page: a control is a `button` or a link with a
+name; what opens a table row is the button in its first cell (`rowButton`); results go through `msg()`, which also announces
+them; the 20 s refresh must give the focus back.
+
+```bash
+npm i --no-save playwright-core axe-core && node svc/admin/tests/browser.mjs      # CHROMIUM=/path/to/chromium
+```
 
 ## The assistant
 

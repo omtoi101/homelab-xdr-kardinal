@@ -8,6 +8,9 @@ t() { local name=$1; shift; if "$@" >/tmp/admin-test.$$ 2>&1; then echo "ok   $n
 t "compile (py_compile, every module)" python3 -m py_compile admin/*.py lab-admin tests/*.py telemetry/make_dashboard.py
 t "unit + HTTP (tests/test_admin.py)" python3 -W error::ResourceWarning -I tests/test_admin.py
 t "the assistant: tool loop, guardrails, cards, privacy, its panel (tests/test_chat.py)" python3 -W error::ResourceWarning -I tests/test_chat.py
+if command -v node >/dev/null; then t "the page's script parses (node --check)" bash -c '
+  f=$(mktemp --suffix=.js); python3 -c "import re; from admin import page; print(re.search(r\"<script[^>]*>(.*)</script>\", page.HTML, re.S).group(1))" > "$f" && node --check "$f"; rc=$?; rm -f "$f"; exit $rc'
+else echo "skip the page's script (no node)"; fi
 t "stress + fuzz: 16 browsers racing saves, 400 malformed requests (tests/stress_admin.py)" python3 -I tests/stress_admin.py
 t "stdlib only (no third-party imports)" bash -c '! grep -nE "^(import|from) +(requests|yaml|httpx|flask|docker|jinja2|aiohttp)" admin/*.py'
 # The console never runs a program and never calls a Docker endpoint the proxy refuses. It decides XDR actions only

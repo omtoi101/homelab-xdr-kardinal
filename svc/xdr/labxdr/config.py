@@ -45,7 +45,7 @@ DEFAULTS = {
              # which requests a reaction may approve: "all", "urgent" (HIGH severity only: on the go), "none" (chat only
              # notifies; decide in the console). Not overridable: it is part of the approval gate.
              "reaction_approvals": "all",
-             "console_url_env": "LAB_CONSOLE_URL",   # every message links here (the console's "Needs you" page)
+             "console_url_env": "LAB_CONSOLE_URL",   # every message links here (the console's "Needs you" or "Lab changes" page)
              "discord": {"api": "https://discord.com/api/v10", "channel_id": "", "token_env": "LABXDR_DISCORD_TOKEN", "approvers": []},
              "slack": {"api": "https://slack.com/api", "channel": "", "token_env": "LABXDR_SLACK_TOKEN", "approvers": []},
              "webhook": {"url_env": "LABXDR_WEBHOOK_URL", "kind": "discord"},

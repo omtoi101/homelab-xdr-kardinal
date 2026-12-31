@@ -97,10 +97,13 @@ fi
 # ---------------------------------------------------------------------------------------------------- 1. this machine
 say "Checking this machine"
 [ "$(uname -s)" = Linux ] || die "the server side needs Linux (Windows and Linux machines can be clients)"
-for c in docker python3 curl; do command -v "$c" >/dev/null || die "$c is missing: install it first (docs/INSTALL.md#before-you-start)"; done
-python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' || die "Python 3.8 or newer is needed"
+for c in docker curl; do command -v "$c" >/dev/null || die "$c is missing: install it first (docs/INSTALL.md#before-you-start)"; done
 docker compose version >/dev/null 2>&1 || die "Docker's compose plugin is missing (package docker-compose-plugin)"
 docker info >/dev/null 2>&1 || die "this user cannot use Docker: is it running, and are you in the docker group? (log out and in after joining)"
+if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1; then note "no Python 3.8+ here: using Docker's (python:3.13-slim) for the set-up"; fi
+# shellcheck source=deploy/python.sh
+. "$root/deploy/python.sh"
+python3 -c 'pass' || die "Python did not run in a container either (see above): is there internet access?"
 case "$(uname -m)" in x86_64|aarch64|arm64) ;; *) note "untested processor type: $(uname -m)" ;; esac
 mem=$(awk '/^MemTotal/{print int($2/1024)}' /proc/meminfo); docker_dir=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)
 disk=$(df -Pm "${docker_dir:-/}" 2>/dev/null | awk 'NR==2{print $4}'); disk=${disk:-$(df -Pm / | awk 'NR==2{print $4}')}
