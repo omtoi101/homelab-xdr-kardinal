@@ -34,7 +34,7 @@
     {"id": "tui-apps", "label": "btop / htop / ranger / cava colours", "default": true,
      "paths": [".config/btop", ".config/htop", ".config/ranger", ".config/cava"]},
     {"id": "shell", "label": "Shell: .bashrc, aliases, readline", "default": false, "paths": [".bashrc", ".bash_aliases", ".inputrc"]},
-    {"id": "lab-extras", "label": "Lab extras: natural scrolling, fileserver mount line", "default": true, "paths": [".config/lab"],
+    {"id": "lab-extras", "label": "Lab extras: touchpad natural scrolling, fileserver mount line", "default": true, "paths": [".config/lab"],
      "needs": {"xinput": "xorg-xinput"}}
   ],
   "alternatives": [

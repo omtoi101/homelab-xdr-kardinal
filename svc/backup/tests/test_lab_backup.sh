@@ -101,6 +101,20 @@ t "desktop publish: a natural-scroll autostart is carried, executable, and wired
   [ \"\$(tar -xOf '$W/d.tar' ./.config/i3/config | grep -c 'exec_always --no-startup-id .*natural-scroll.sh')\" = 1 ] &&
   [ \"\$(tar -xOf '$W/d.tar' ./.i3/config | grep -c 'exec_always --no-startup-id .*natural-scroll.sh')\" = 1 ]"
 
+# run the published script against a fake xinput: device 1 is a mouse, device 2 a touchpad
+mkdir -p "$W/fakex"; cat > "$W/fakex/xinput" <<'EOX'
+#!/bin/sh
+case "$1 $2" in
+  "list --id-only") printf '1\n2\n' ;;
+  "list-props 2") printf '\tlibinput Tapping Enabled (1):\t0\n' ;;
+  set-prop*) echo "$2=$4" >> "$FAKE_XLOG" ;;
+esac
+EOX
+chmod 0755 "$W/fakex/xinput"
+t "desktop publish: natural scrolling goes on for touchpads and off for mice" bash -c "
+  FAKE_XLOG='$W/x.log' PATH='$W/fakex':\$PATH sh '$W/.config/lab/natural-scroll.sh' &&
+  [ \"\$(sort '$W/x.log' | tr '\n' ' ')\" = '1=0 2=1 ' ]"
+
 t "desktop publish: the scripts the configs run are carried (by path, by name, and what they call), nothing else" bash -c "
   [ \"\$(tar -tf '$W/d.tar' | grep '^./.local/bin/.' | sort | tr '\n' ' ')\" = './.local/bin/brightness-step ./.local/bin/pop-helper ./.local/bin/volume-pop ' ]"
 t "desktop publish: those scripts are redacted too" bash -c "

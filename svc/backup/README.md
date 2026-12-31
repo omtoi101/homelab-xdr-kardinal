@@ -145,7 +145,7 @@ A snapshot describes **your** machine, so this repo ignores all of it. Keep your
 | `config/items.local.conf` | the same format, for your own paths; gitignored |
 | `config/restore.conf` | restore policy: `default`, `optional`, `never` |
 | `config/exclude.conf` | what never enters a snapshot |
-| `shell-setup/` | a portable `~/.bashrc` and a Claude Code endpoint switcher ([README](shell-setup/README.md)) |
+| `shell-setup/` | a portable `~/.bashrc` and a Claude Code endpoint switcher ([README](shell-setup/README.md)); a fish greeting that fits the window ([README](shell-setup/fish-greeting/README.md)) |
 | `backup-tui` | a terminal UI for all of it |
 
 ## Restoring to a new machine

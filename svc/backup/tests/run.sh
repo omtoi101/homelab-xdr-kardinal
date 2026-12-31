@@ -431,6 +431,7 @@ fi
 # ------------------------------------------------------------- shell-setup (bashrc + endpoint switcher)
 if group shell-setup; then
   t "shell-setup/tests/run_tests.sh" bash "$REPO/shell-setup/tests/run_tests.sh"
+  t "shell-setup/fish-greeting/test.sh" bash "$REPO/shell-setup/fish-greeting/test.sh"
 fi
 
 # ------------------------------------------------ shell setup round trip (real manifest)
