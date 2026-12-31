@@ -198,7 +198,7 @@ check "uninstall restores latest .bashrc backup, removes endpoint file, keeps se
 D3="$T/inst3"; mkdir -p "$D3"; "$root/install.sh" "$D3" >/dev/null 2>&1; "$root/install.sh" --uninstall "$D3" >/dev/null 2>&1; [ ! -e "$D3/.bashrc" ]; check "uninstall with no backup removes only our own .bashrc" $?
 D4="$T/inst4"; mkdir -p "$D4"; echo 'mine' >"$D4/.bashrc.x"; echo 'foreign' >"$D4/.bashrc"; "$root/install.sh" --uninstall "$D4" >/dev/null 2>&1; [ "$(cat "$D4/.bashrc")" = foreign ]; check "uninstall leaves a foreign .bashrc alone" $?
 # installed result actually works as a login-less interactive shell
-out=$(env -i HOME="$D" PATH="$PATH" TERM=dumb bash -ic 'claude-endpoint status | head -1' 2>&1 | grep -v -e 'job control' -e 'process group' -e ioctl); [ "$out" = "profile : hybrid" ]; check "installed files start cleanly" $? "$out"
+out=$(env -i HOME="$D" PATH="$PATH" TERM=dumb bash -ic 'claude-endpoint status | sed -n 1p' 2>&1 | grep -v -e 'job control' -e 'process group' -e ioctl); [ "$out" = "profile : hybrid" ]; check "installed files start cleanly" $? "$out"
 
 # ------------------------------------------------------------------ 9. portability / secrets hygiene
 ! grep -nE '/home/[a-z]|laptop1|admin|/Users/' "$root/bashrc" "$root/config/claude-endpoints.sh" "$root/install.sh" "$root/config/claude-profiles.example.conf" >"$T/hc.out"; check "no hardcoded user, host or home path in bashrc/endpoints/install" $? "$(cat "$T/hc.out")"
