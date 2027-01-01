@@ -25,7 +25,7 @@ PASS=0; FAIL=0; FAILED=()
 t() {  # t <name> <command...>   passes when the command exits 0
   local name="$1"; shift
   if "$@" >"$T/out" 2>&1; then PASS=$((PASS+1)); printf '  ok    %s\n' "$name"
-  else FAIL=$((FAIL+1)); FAILED+=("$name"); printf '  FAIL  %s\n' "$name"; sed 's/^/        | /' "$T/out" | tail -60; fi
+  else FAIL=$((FAIL+1)); FAILED+=("$name"); printf '  FAIL  %s\n' "$name"; { [ "$(wc -l < "$T/out")" -le 60 ] || grep -A12 '^FAIL' "$T/out" | head -60; tail -60 "$T/out"; } | sed 's/^/        | /'; fi
 }
 tn() { # tn <name> <command...>  passes when the command exits NON-zero
   local name="$1"; shift
