@@ -161,7 +161,7 @@ Every host runs `labagent` (outbound only) and, if you use Wazuh, its agent.
 
 ### Browser addresses
 
-Out of the box you use `http://LAB_BIND:PORT`. With profile `https` ([deploy/README.md](../deploy/README.md#https)) and your DNS
+On `127.0.0.1` you use `http://127.0.0.1:PORT`; on any other address `install.sh` switches on profile `https` ([deploy/README.md](../deploy/README.md#https)) and your DNS
 pointing at the server you can have names instead, such as `lab.home.lan` (the console), `grafana.home.lan`,
 `wazuh.home.lan` and `git.home.lan`. Names are for people. Machine links stay on IPs, so they need neither DNS nor your CA:
 agents to labxdr, restic to the backup server, clients to OmniRoute and lab-mcp, OmniRoute to the llama-servers.

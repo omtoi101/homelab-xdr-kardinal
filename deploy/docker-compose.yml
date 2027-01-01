@@ -102,6 +102,13 @@ services:
       # The address agents use (written into every config `lab-xdr enroll` prints) and the one Docker publishes on.
       # Inside the container the server listens on 0.0.0.0; these keep enroll/check from ever handing out 0.0.0.0.
       LABXDR_PUBLIC_URL: http://${LAB_BIND:-127.0.0.1}:${LAB_PORT_XDR:-8787}
+      # With profile https (LAB_SCHEME=https) agents connect through Caddy only, checked against its CA (the file below, public).
+      # The published port is then labxdr's second listener, which only tells older agents to move (labxdr/server.py).
+      LAB_SCHEME: ${LAB_SCHEME:-}
+      LABXDR_HTTPS_URL: https://${LAB_BIND:-127.0.0.1}:${LAB_PORT_XDR_TLS:-18787}
+      LABXDR_BACKUP_HTTPS_URL: https://${LAB_BIND:-127.0.0.1}:${LAB_PORT_BACKUP_TLS:-18110}
+      LABXDR_TLS_CA: /etc/lab-ca/lab-ca.crt
+      LABXDR_AGENTS_LISTEN: "*:8788"
       LABXDR_PUBLISHED_ON: ${LAB_BIND:-127.0.0.1}
       # The admin panel: its settings (only the keys labxdr allows; never the approval gate) and the bearer of the
       # one route it may call, POST /api/v1/ops (queue a cycle or a host audit). Blank token = no such route.
@@ -124,8 +131,9 @@ services:
       - lab-watchlist:/var/lib/lab/watchlist           # generated cve-intel watchlist (read by cve-intel)
       - lab-overrides:/etc/labxdr/override:ro          # written by the admin panel only
       - lab-backup-auth:/var/lib/lab/backup-auth       # rest-server's htpasswd: labxdr is its only writer
+      - lab-ca:/etc/lab-ca:ro                          # Caddy's root certificate (empty without profile https)
       - lab-cardinal-outbox:/var/lib/lab/cardinal:ro   # the AI fixer's proposals (cardinal.enabled in the config file)
-    ports: ["${LAB_BIND:-127.0.0.1}:${LAB_PORT_XDR:-8787}:8787"]         # agents on every host connect in here (HMAC-signed)
+    ports: ["${LAB_BIND:-127.0.0.1}:${LAB_PORT_XDR:-8787}:8788"]         # with HTTPS on: only points older agents to Caddy's :18787
     mem_limit: 512m
     logging: *logging
 
@@ -818,7 +826,7 @@ services:
       - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_T3CODE:-8097}:8097"
       - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_T3_HERMES:-9119}:9119"
       - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_FORGEJO:-3001}:3001"
-      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_XDR_TLS:-18787}:18787"   # labxdr (agents still use plain http on 8787)
+      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_XDR_TLS:-18787}:18787"   # labxdr: where agents connect
       - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_BACKUP_TLS:-18110}:18110"
       - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_MCP_TLS:-18095}:18095"
       - "${LAB_BIND:-127.0.0.1}:${LAB_PORT_OMNIROUTE_TLS:-30128}:30128"   # OmniRoute's page and API over https
@@ -861,7 +869,7 @@ volumes:
   backup-data:           # the backups themselves, unless LAB_BACKUP_DIR or docker-compose.cifs.yml puts them elsewhere
   caddy-data:            # Caddy's internal CA (private key) and certificates
   caddy-config:
-  lab-ca:                # the CA's root certificate only (public): written by caddy, read by t3code and t3-hermes
+  lab-ca:                # the CA's root certificate only (public): written by caddy, read by labxdr, t3code and t3-hermes
   lab-t3code:            # T3 Code's state: paired devices, threads, worktrees, the agents' Claude dirs (holds its OmniRoute key)
   lab-t3code-work:       # T3 Code's projects (/work), unless T3CODE_WORK_DIR points at a host directory
   lab-t3-sandbox-certs:  # the sandbox daemon's TLS certificates

@@ -86,7 +86,7 @@ show_access() {
     note "Console    $s://$b:$(port ADMIN 8090)   user admin"
     note "Grafana    $s://$b:$(port GRAFANA 3000)   user admin"
     if has home; then note "Start page $(home_url)   (no login)"; fi
-    if has gateway; then note "OmniRoute  http://$b:$(port OMNIROUTE 20128)   (the AI gateway)"; fi
+    if has gateway; then note "OmniRoute  $s://$b:$(if [ "$s" = https ]; then port OMNIROUTE_TLS 30128; else port OMNIROUTE 20128; fi)   (the AI gateway)"; fi
     note "Passwords  ./install.sh --passwords"
   fi
 }
@@ -221,6 +221,15 @@ if [ -n "$parts" ]; then
   done
   put COMPOSE_PROFILES "$want"
 fi
+# HTTPS for everything that leaves this machine: a host's audit lists its weak spots, and no agent enrols without it.
+if [[ $bind != 127.* ]]; then
+  want=$(get COMPOSE_PROFILES); want=${want:-admin}
+  case ",$want," in *,https,*) ;; *) put COMPOSE_PROFILES "$want,https"; note "HTTPS on: Caddy, with its own certificate authority" ;; esac
+  put LAB_SCHEME https
+  [ -n "$(get LAB_UI_BIND)" ] || put LAB_UI_BIND 127.0.0.1
+  [ -n "$(get LAB_OMNIROUTE_WEB_PORT)" ] || put LAB_OMNIROUTE_WEB_PORT "$(port OMNIROUTE_TLS 30128)"
+fi
+https=0; case ",$(get COMPOSE_PROFILES)," in *,https,*) https=1 ;; esac
 note "listening on $bind, parts: $(get COMPOSE_PROFILES)"
 
 # ------------------------------------------------------------------------------------------------------ 3. passwords
@@ -236,15 +245,22 @@ note "every one is random, only on this machine: deploy/.env and deploy/$sec (ke
 docker compose config -q || die "deploy/.env does not make a valid setup (see above)"
 
 # Is a port taken by something else? Only asked before the first start; a running copy holds its own ports.
+list=""
+if [ "$https" = 1 ] && [ -z "$(docker compose ps -q caddy 2>/dev/null)" ]; then
+  list="$bind:$(port HTTP 80):LAB_PORT_HTTP $bind:$(port HTTPS 443):LAB_PORT_HTTPS $bind:$(port XDR_TLS 18787):LAB_PORT_XDR_TLS"
+  list="$list $bind:$(port BACKUP_TLS 18110):LAB_PORT_BACKUP_TLS $bind:$(port MCP_TLS 18095):LAB_PORT_MCP_TLS $bind:$(port OMNIROUTE_TLS 30128):LAB_PORT_OMNIROUTE_TLS"
+fi
 if [ -z "$(docker compose ps -q 2>/dev/null)" ]; then
   internal=$(get LAB_INTERNAL_BIND); internal=${internal:-127.0.0.1}
   ui=$(get LAB_UI_BIND); ui=${ui:-$bind}
-  list="$bind:$(port XDR 8787):LAB_PORT_XDR $ui:$(port ADMIN 8090):LAB_PORT_ADMIN $ui:$(port GRAFANA 3000):LAB_PORT_GRAFANA"
+  list="$list $bind:$(port XDR 8787):LAB_PORT_XDR $ui:$(port ADMIN 8090):LAB_PORT_ADMIN $ui:$(port GRAFANA 3000):LAB_PORT_GRAFANA"
   list="$list $internal:$(port PROMETHEUS 9090):LAB_PORT_PROMETHEUS $internal:$(port LOKI 3100):LAB_PORT_LOKI"
   if has alerts;  then list="$list $internal:$(port ALERTMANAGER 9093):LAB_PORT_ALERTMANAGER"; fi
   if has backup;  then list="$list $bind:$(port BACKUP 8110):LAB_PORT_BACKUP"; fi
   if has home;    then list="$list $ui:$(port HOME 8091):LAB_PORT_HOME"; fi
   if has gateway; then list="$list $bind:$(port OMNIROUTE 20128):LAB_PORT_OMNIROUTE"; fi
+fi
+if [ -n "$list" ]; then
   # shellcheck disable=SC2086  # one argument per port, split on purpose
   python3 - $list <<'PY' || die "free those ports, or set the names above to other numbers in deploy/.env, and run this again"
 import socket, sys
@@ -311,7 +327,8 @@ docker compose up -d || die "the stack did not start (see above)"
 deadline=$((SECONDS + 240)); bad=""
 while :; do
   bad=$(docker compose ps -a --format '{{.Service}} {{.State}} {{.Health}}' | awk '$2!="running" || $3=="starting" || $3=="unhealthy"{print $1}' | sort -u | tr '\n' ' ')
-  if [ -z "$bad" ] && curl -fsS --max-time 4 "http://$bind:$(port XDR 8787)/healthz" >/dev/null 2>&1; then break; fi
+  if [ -z "$bad" ] && curl -fsS --max-time 4 "http://$bind:$(port XDR 8787)/healthz" >/dev/null 2>&1 \
+     && { [ "$https" = 0 ] || docker compose exec -T labxdr lab-xdr trust-command >/dev/null 2>&1; }; then break; fi
   [ "$SECONDS" -lt "$deadline" ] || die "not healthy after 4 minutes: ${bad:-labxdr does not answer on $bind}
          Look at: cd deploy && docker compose ps && docker compose logs NAME"
   sleep 3
@@ -326,4 +343,10 @@ cat <<TXT
          2. connect Wazuh: docs/WAZUH.md
          3. back up deploy/.env and deploy/$sec somewhere safe: they are the only copy of your passwords
 TXT
+if [ "$https" = 1 ]; then
+  echo
+  note "Your browser warns about the certificate until the device trusts this lab. Machines you add as clients do so by"
+  note "themselves. On another Linux device, run this line (phones, Windows, macOS: docs/INSTALL.md#trust-the-certificate):"
+  echo; docker compose exec -T labxdr lab-xdr trust-command || true; echo
+fi
 if has cve; then note "      4. once your hosts have reported: cd deploy && docker compose restart cve-intel  (it then watches their software)"; fi

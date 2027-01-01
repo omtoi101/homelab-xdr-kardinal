@@ -9,14 +9,19 @@
 The bundle is read once, at start, from the files this controller was installed with (in the stack: root-owned, inside
 the image). There is no route, setting or data-dir file that can change what agents are given: shipping a new client is
 rebuilding labxdr. An agent takes an update only while its own policy says `auto_update`.
+
+HTTPS: with the stack's Caddy on (LAB_SCHEME=https) agents connect to LABXDR_HTTPS_URL and check it against Caddy's own CA,
+which reaches them without trusting the network: inside the installer whose sha256 the pasted line pins, or inside a poll
+answer signed with the host's key. The plain port then only tells an agent from before that where to go (server.PlainHandler).
 """
-import hashlib, json, os, re, secrets, time, urllib.parse
+import hashlib, ipaddress, json, os, re, secrets, ssl, time, urllib.parse
 from pathlib import Path
 
 from . import crypto
 
 MANIFEST = "svc/xdr/deploy/client-files.txt"
 BOOTSTRAP = "svc/xdr/deploy/bootstrap.sh"
+CA_TOOL = "deploy/lab-ca.sh"
 TOKEN_TTL = 3600
 TOKEN_MAX = 100
 LIVE_SECONDS = 900          # a host that polled this recently is in use: another machine may not take its name
@@ -44,15 +49,56 @@ def wildcard(host):
     return str(host or "").strip().strip("[]").lower() in ("", "0.0.0.0", "::", "*")
 
 
+def https_only():
+    """Agents connect through Caddy only: the plain port does no work."""
+    return os.environ.get("LAB_SCHEME", "").strip().lower() == "https" and bool(os.environ.get("LABXDR_HTTPS_URL"))
+
+
+def ca_pem():
+    """The CA agents check the controller with (one certificate, public), or None: not made yet, or the system's CAs do."""
+    path = os.environ.get("LABXDR_TLS_CA") or ""
+    try:
+        with open(path, encoding="ascii") as fh:
+            text = fh.read(20000)
+    except (OSError, ValueError):
+        return None
+    m = re.search(r"-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]+-----END CERTIFICATE-----", text)
+    return m.group(0) + "\n" if m else None
+
+
+def fingerprint(pem):
+    h = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest().upper()
+    return ":".join(h[i:i + 2] for i in range(0, 64, 2))
+
+
+def loopback(host):
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost"
+
+
+def tls_offer():
+    """What a signed poll answer tells an agent: where to connect, and the CA to check it with. None: nothing to move to."""
+    pem = ca_pem() if https_only() else None
+    return {"controller": os.environ["LABXDR_HTTPS_URL"].rstrip("/"), "ca": pem} if pem else None
+
+
 def public_url(cfg, override=None):
-    """The URL agents reach this controller on, or ValueError (never 0.0.0.0: an agent could not connect to it)."""
-    url = override or os.environ.get("LABXDR_PUBLIC_URL") or f"http://{cfg['listen']}"
+    """The URL agents reach this controller on, or ValueError (never 0.0.0.0: an agent could not connect to it; never plain
+    http beyond this machine: an audit is a list of a host's weak spots, and the network would read it)."""
+    url = override or (os.environ["LABXDR_HTTPS_URL"] if https_only() else os.environ.get("LABXDR_PUBLIC_URL")) or f"http://{cfg['listen']}"
     u = urllib.parse.urlsplit(url)
     if u.scheme not in ("http", "https") or not u.hostname or not re.fullmatch(r"https?://[A-Za-z0-9.:\[\]_-]+/?", url):
         raise ValueError(f"{url!r} is not a controller URL: use http(s)://HOST[:PORT]")
     if wildcard(u.hostname):
         raise ValueError(f"{url} names every interface, not an address agents can reach: pass --controller "
                          "http://LAN_IP:8787 (or set LABXDR_PUBLIC_URL; the compose stack does)")
+    if u.scheme == "http" and not loopback(u.hostname):
+        raise ValueError(f"{url} is not encrypted: agents connect over HTTPS only. Switch HTTPS on (run ./install.sh again, or "
+                         "deploy/README.md \"HTTPS\")")
+    if https_only() and not override and not ca_pem():
+        raise ValueError("Caddy has not made its certificate yet: is it running (profile https)? Try again in a minute")
     return url
 
 
@@ -60,6 +106,7 @@ def agent_config(cfg, host, secret, controller, homes=None):
     from . import wazuh_alerts
     d = {"controller": controller, "host": host, "secret": secret, "poll_seconds": cfg["poll_seconds"],
          "audit_minutes": cfg["audit_minutes"], "audit_homes": homes or None, "llama": list(cfg.get("llama_endpoints") or []),
+         "tls_ca_pem": ca_pem() if controller.startswith("https") else None,
          "wazuh_enroll": wazuh_alerts.enrollment(cfg)}      # the installer adopts a Wazuh agent or installs one
     return {k: v for k, v in d.items() if v is not None}
 
@@ -70,6 +117,7 @@ class Clients:
         try:
             self.bundle = build(repo)
             self.script = (Path(repo) / BOOTSTRAP).read_text(encoding="utf-8")
+            self.ca_tool = (Path(repo) / CA_TOOL).read_text(encoding="utf-8")
         except (OSError, ValueError) as e:
             self.bundle, self.script, self.error = None, None, f"no client bundle here: {e}"
         self.version = self.bundle["version"] if self.bundle else None
@@ -80,18 +128,41 @@ class Clients:
         if not self.bundle:
             return None
         try:
-            return self.script.replace("@CONTROLLER@", public_url(self.ctl.cfg).rstrip("/")).encode()
+            url = public_url(self.ctl.cfg).rstrip("/")
+            return self.script.replace("@CONTROLLER@", url).replace("@LAB_CA@", (ca_pem() or "").strip() if url.startswith("https") else "").encode()
         except ValueError:
             return None
+
+    def trust_script(self):
+        """The bytes of GET /trust.sh: lab-ca.sh and the CA in one file, for a device without the agent. None: no CA."""
+        pem = ca_pem() if https_only() and self.bundle else None
+        if not pem:
+            return None
+        return ("#!/usr/bin/env bash\n# Trust the lab's HTTPS certificates on this device (deploy/lab-ca.sh and the public root certificate).\n"
+                "set -euo pipefail\nd=$(mktemp -d); trap 'rm -rf \"$d\"' EXIT\n"
+                f"cat > \"$d/lab-ca.crt\" <<'LAB_CA_CERT'\n{pem}LAB_CA_CERT\n"
+                f"cat > \"$d/lab-ca.sh\" <<'LAB_CA_TOOL'\n{self.ca_tool}LAB_CA_TOOL\n"
+                "bash \"$d/lab-ca.sh\" trust \"$d/lab-ca.crt\"\nbash \"$d/lab-ca.sh\" browsers \"$d/lab-ca.crt\"\n").encode()
+
+    def _fetch(self, path, body):
+        """Shell: download PATH to $f and go on only if it is exactly BODY. -k is safe here and only here: the device does
+        not know the CA yet, and the sha256, which came through the console's own login, decides."""
+        url = public_url(self.ctl.cfg).rstrip("/")
+        return (f"f=$(mktemp) && curl -fsSL{'k' if url.startswith('https') else ''} {url}{path} -o $f && "
+                f"echo \"{hashlib.sha256(body).hexdigest()}  $f\" | sha256sum -c --quiet && ")
 
     def command(self, token=None):
         """One line for any shell (bash, zsh, fish): all of it runs inside one `sudo bash -c`, in single quotes."""
         body = self.install_script()
         if body is None:
+            public_url(self.ctl.cfg)                     # says what is wrong with the address
             raise ValueError(self.error or "set LABXDR_PUBLIC_URL to the address your hosts reach labxdr on")
-        sha = hashlib.sha256(body).hexdigest()
-        return (f"sudo bash -c 'f=$(mktemp) && curl -fsSL {public_url(self.ctl.cfg).rstrip('/')}/install.sh -o $f && "
-                f"echo \"{sha}  $f\" | sha256sum -c --quiet && bash $f{' --token ' + token if token else ''}'")
+        return f"sudo bash -c '{self._fetch('/install.sh', body)}bash $f{' --token ' + token if token else ''}'"
+
+    def trust_command(self):
+        """One line that makes a Linux device (one without the agent) trust the lab's HTTPS. None without HTTPS."""
+        body = self.trust_script()
+        return f"bash -c '{self._fetch('/trust.sh', body)}bash $f'" if body else None
 
     # ------------------------------------------------------------ one-time install tokens
     def mint(self, host, by):
@@ -146,7 +217,7 @@ class Clients:
         if isinstance(c, dict):
             v = str(c.get("version", ""))
             new = {"version": v if re.fullmatch(r"[0-9a-f]{64}|local", v) else "", "auto": c.get("auto") is True,
-                   "error": " ".join(str(c.get("error") or "").split())[:200]}
+                   "error": " ".join(str(c.get("error") or "").split())[:200], "tls": c.get("tls") is True}
             if old.get("version") and new["version"] != old["version"]:
                 self.ctl.activity.add("agent", f"client updated to {new['version'][:12] or '?'}", host)
             if new["error"] and new["error"] != old.get("error"):
@@ -164,7 +235,9 @@ class Clients:
 
     def view(self):
         """For the console's Add client page (read API: no secret, no token)."""
-        out = {"version": self.version, "error": self.error, "update_command": None, "hosts": []}
+        pem = ca_pem() if https_only() else None
+        out = {"version": self.version, "error": self.error, "update_command": None, "hosts": [], "https": https_only(),
+               "trust_command": self.trust_command() if pem else None, "ca_fingerprint": fingerprint(pem) if pem else None}
         self.ctl.reload_agents()                # hosts enrolled from the CLI since the last agent call
         try:
             out["update_command"] = self.command()
@@ -174,10 +247,11 @@ class Clients:
             for h in sorted(self.ctl.store.agents):
                 hs = self.ctl.store.state["hosts"].get(h) or {}
                 c = hs.get("client")
-                state = ("windows" if str(hs.get("os", "")).startswith("Windows") else "never" if not hs.get("last_seen") else "old" if not c else
+                state = ("plain" if hs.get("plain", 0) > hs.get("last_seen", 0) else
+                         "windows" if str(hs.get("os", "")).startswith("Windows") else "never" if not hs.get("last_seen") else "old" if not c else
                          "current" if c["version"] == self.version else "failed" if c["error"] else "updating" if c["auto"] else "manual")
                 out["hosts"].append({"host": h, "os": hs.get("os", ""), "last_seen": hs.get("last_seen"), "state": state,
-                                     "version": (c or {}).get("version", "")[:12], "auto": bool((c or {}).get("auto")), "error": (c or {}).get("error", "")})
+                                     "version": (c or {}).get("version", "")[:12], "auto": bool((c or {}).get("auto")), "tls": bool((c or {}).get("tls")), "error": (c or {}).get("error", "")})
         return out
 
 

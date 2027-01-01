@@ -130,7 +130,8 @@ class Upstream:
                 if p == "/api/v1/clients":                                      # labxdr's client versions
                     if self.headers.get("Authorization") != "Bearer " + up.read_token:
                         return self._send(401, {"error": "read bearer"})
-                    return self._send(200, {"version": "c" * 64, "update_command": "sudo bash -c 'y'", "hosts": [{"host": "gpu1", "state": "current", "auto": True}]})
+                    return self._send(200, {"version": "c" * 64, "update_command": "sudo bash -c 'y'", "https": True, "trust_command": "bash -c 'z'", "ca_fingerprint": "AB:" * 31 + "CD",
+                                            "hosts": [{"host": "gpu1", "state": "current", "auto": True, "tls": True}, {"host": "kali", "state": "plain", "auto": False, "tls": False}]})
                 if p == "/api/v1/backups":                                      # labxdr's per-host backup view
                     if self.headers.get("Authorization") != "Bearer " + up.read_token:
                         return self._send(401, {"error": "read bearer"})

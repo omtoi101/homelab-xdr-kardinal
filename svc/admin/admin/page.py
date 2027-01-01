@@ -397,7 +397,7 @@ function hostsPage(){
   <div class="card"><h2>${ico("activity")} XDR controller</h2><p class="who">Queue work for labxdr, as <span class="mono">lab-xdr cycle</span> would: it re-reads every report and proposes fixes. Proposed fixes wait for you in <button class="lnk" data-act="tab" data-tab="actions">Needs you</button>.</p>
   <div class="row"><button class="b pri" data-act="cycle" ${admin()?"":"disabled"}>Run an analysis cycle now</button></div><div id="xmsg"></div></div>`;
 }
-const CLSTATE={current:["up to date","ok"],updating:["updating","acc"],manual:["update by hand","warn"],failed:["update failed","bad"],old:["run the update line","warn"],never:["not installed yet","mut"],windows:["Windows: by hand","mut"]};
+const CLSTATE={plain:["refused: not on HTTPS, run the update line","bad"],current:["up to date","ok"],updating:["updating","acc"],manual:["update by hand","warn"],failed:["update failed","bad"],old:["run the update line","warn"],never:["not installed yet","mut"],windows:["Windows: by hand","mut"]};
 // navigator.clipboard exists only on https or localhost; the console is usually plain http on the LAN
 async function copyText(t){try{await navigator.clipboard.writeText(t);return true;}catch(e){}
   const x=document.createElement("textarea");x.value=t;x.setAttribute("readonly","");document.body.appendChild(x);x.select();let ok=false;try{ok=document.execCommand("copy");}catch(e){}x.remove();return ok;}
@@ -414,9 +414,13 @@ function addClientPage(d){
   <div class="card"><h2>${ico("hosts")} Update or repair a client</h2>
   <p>Clients update themselves: when labxdr is rebuilt with new client code, each agent fetches it on its next poll, tests it, switches over, and goes back if it does not work. Run this line on a host whose agent is older than that, or to repair one. It is the same for every enrolled host and holds no key.</p>
   ${d.update_command?cmdBox(d.update_command):`<div class="msg err">${esc(d.error||"no installer available")}</div>`}
-  <div class="wrap"><table><thead><tr><th>Host</th><th>Client</th><th>Version</th><th>Last poll</th></tr></thead><tbody>${hs.map(h=>{const c=CLSTATE[h.state]||[h.state,"mut"];
-    return `<tr><td><button class="lnk" data-act="host" data-h="${esc(h.host)}">${esc(h.host)}</button><div class="who">${esc((h.os||"").slice(0,48))}</div></td><td>${pill(c[0],c[1])}${h.error?`<div class="who">${esc(h.error)}</div>`:""}${h.auto===false&&h.state==="current"?`<div class="who">automatic updates are off on this host</div>`:""}</td><td class="mono">${esc(h.version||"–")}</td><td>${h.last_seen?esc(ago(h.last_seen)):"never"}</td></tr>`;}).join("")||emptyRow(4,"No host is enrolled yet.")}</tbody></table></div>
-  <p class="who">labxdr serves client ${esc((d.version||"–").slice(0,12))}. A host opts out of automatic updates with <span class="mono">--no-auto-update</span>.</p></div>`;
+  <div class="wrap"><table><thead><tr><th>Host</th><th>Client</th><th>Connection</th><th>Version</th><th>Last poll</th></tr></thead><tbody>${hs.map(h=>{const c=CLSTATE[h.state]||[h.state,"mut"];
+    return `<tr><td><button class="lnk" data-act="host" data-h="${esc(h.host)}">${esc(h.host)}</button><div class="who">${esc((h.os||"").slice(0,48))}</div></td><td>${pill(c[0],c[1])}${h.error?`<div class="who">${esc(h.error)}</div>`:""}${h.auto===false&&h.state==="current"?`<div class="who">automatic updates are off on this host</div>`:""}</td><td>${h.tls?pill("HTTPS","ok"):h.state==="never"?"–":pill("not encrypted","warn")}</td><td class="mono">${esc(h.version||"–")}</td><td>${h.last_seen?esc(ago(h.last_seen)):"never"}</td></tr>`;}).join("")||emptyRow(5,"No host is enrolled yet.")}</tbody></table></div>
+  <p class="who">labxdr serves client ${esc((d.version||"–").slice(0,12))}. A host opts out of automatic updates with <span class="mono">--no-auto-update</span>.</p></div>
+  ${d.trust_command?`<div class="card"><h2>${ico("security")} Trust this lab's certificate</h2>
+  <p>Hosts with the agent do this by themselves. On another Linux device, this line makes the system and its browsers accept the lab's HTTPS pages without a warning. It holds no secret.</p>
+  ${cmdBox(d.trust_command)}
+  <p class="who">Phone, Windows or macOS: open <span class="mono">http://${esc(location.hostname)}/lab-ca.crt</span>, compare the SHA-256 fingerprint, then install it as a certificate authority. Fingerprint: <span class="mono">${esc(d.ca_fingerprint||"")}</span></p></div>`:""}`;
 }
 document.addEventListener("submit",async ev=>{if(ev.target.id!=="clf")return;ev.preventDefault();
   const host=$("cl_host").value.trim().toLowerCase(),pw=$("cl_pw").value;

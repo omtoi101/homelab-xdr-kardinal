@@ -54,6 +54,7 @@ def main(argv=None):
     s.add_argument("--home", action="append", default=[], help="home dir the agent audits (repeatable; default the agent user's)")
     s.add_argument("--rotate", action="store_true", help="a new secret for a host that already has one")
     s = sp.add_parser("install-command"); s.add_argument("host", nargs="?")
+    sp.add_parser("trust-command", help="the line that makes a Linux device without the agent trust the lab's HTTPS")
     s = sp.add_parser("revoke"); s.add_argument("host")
     s = sp.add_parser("backup-env"); s.add_argument("host"); s.add_argument("--desktop", action="store_true")
     sp.add_parser("backup-htpasswd")
@@ -128,6 +129,11 @@ def main(argv=None):
         print(f"^ run it on {d['host']} within {client.TOKEN_TTL // 60} minutes; it works once"
               + (" (already enrolled: it keeps its key, backups and history)" if d["known"] else ""), file=sys.stderr)
         return 0
+    if a.cmd == "trust-command":
+        line = ctl.clients.trust_command()
+        if not line:
+            print("lab-xdr: HTTPS is off here, or Caddy has not made its certificate yet", file=sys.stderr); return 1
+        print(line); return 0
     if a.cmd == "backup-env":
         try:
             env = ctl.backups.env_for(a.host.lower())
@@ -326,6 +332,10 @@ def check(ctl):
         say(not _wildcard(published), f"listen {cfg['listen']} inside a container, published on {published} only (LAN/WireGuard)")
     else:
         say(not _wildcard(host), f"listen {cfg['listen']} is a specific address (LAN/WireGuard only)")
+    try:
+        say(True, f"agents connect to {client.public_url(cfg)}" + (" only" if client.https_only() else ""))
+    except ValueError as e:
+        say(False, str(e))
     try:
         b = chatmod.make(cfg)
         say(True, f"chat backend {cfg['chat']['backend']} configured" + ("" if b.can_approve else " (notify only: approve with `lab-xdr approve`)"))

@@ -58,6 +58,8 @@ DEFAULT_POLICY = {
     "systemd_scope": "system",
     # take client updates from the controller (the installers set this; false = only when you run the installer here)
     "auto_update": False,
+    # with auto_update: also trust the lab's HTTPS certificate authority in this host's system store (--no-system-ca: false)
+    "trust_lab_ca": True,
 }
 BACKUP_MODES = ("claude", "full", "desktop", "sync")
 # What the console may set per backup mode (the `options` of a backup.schedule action: approved with it, so a change is a
@@ -1384,6 +1386,8 @@ class Agent:
     def _ctx(self):
         if not self.cfg["controller"].startswith("https"):
             return None
+        if self.cfg.get("tls_ca_pem"):
+            return ssl.create_default_context(cadata=self.cfg["tls_ca_pem"])      # the lab's own CA, and no other
         ca = self.cfg.get("tls_ca")
         return ssl.create_default_context(cafile=ca) if ca else ssl.create_default_context()
 
@@ -1405,6 +1409,54 @@ class Agent:
         if not hmac.compare_digest(rsig, sign_response(self.secret, path, nonce, data)):
             raise RuntimeError(f"controller response on {path} has a bad signature: refusing it")
         return json.loads(data or b"{}")
+
+    def tls_move(self, offer):
+        """The controller's signed answer names its HTTPS address and CA: try them, then keep them. Only ever from http to
+        https, or to a new CA for the address in use; a config with a CA of your own (tls_ca) is left alone. True: moved."""
+        if not isinstance(offer, dict) or self.dry_run:
+            return False
+        url, pem = str(offer.get("controller", "")).rstrip("/"), str(offer.get("ca", ""))
+        secure = self.cfg["controller"].startswith("https")
+        if (self.cfg["controller"].rstrip("/"), self.cfg.get("tls_ca_pem")) == (url, pem) or (secure and not self.cfg.get("tls_ca_pem")):
+            return False
+        try:
+            if not re.fullmatch(r"https://[A-Za-z0-9.\-]+(:\d{1,5})?", url) or not re.fullmatch(
+                    r"-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]{100,16000}-----END CERTIFICATE-----\n", pem):
+                raise ValueError("not an https address with one certificate")
+            with urllib.request.urlopen(url + "/healthz", timeout=15, context=ssl.create_default_context(cadata=pem)) as r:
+                r.read(1000)
+            new = dict(self.cfg, controller=url, tls_ca_pem=pem)
+            fd = os.open(self.cfg_path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(new, fh, indent=1)
+            os.replace(self.cfg_path + ".tmp", self.cfg_path)
+        except (OSError, ValueError) as e:
+            why = f"cannot use HTTPS at {url[:80]} yet, trying again: {getattr(e, 'reason', e)}"
+            if why != getattr(self, "_tls_why", None):
+                self._tls_why = why
+                log(why)
+            return False
+        self.cfg = new
+        log(f"now connects over HTTPS: {url}, checked against the lab's own certificate authority")
+        return True
+
+    def ca_trust(self):
+        """Programs on this host trust the lab's HTTPS too (system store; lab-ca.sh), once per CA. Part of automatic updates:
+        only while this host's policy says auto_update, and not with trust_lab_ca false (--no-system-ca)."""
+        pem, tool = self.cfg.get("tls_ca_pem"), os.path.join(self.client_dir, "lab-ca.sh")
+        if (not pem or WINDOWS or self.dry_run or os.geteuid() != 0 or self.policy.get("auto_update") is not True
+                or self.policy.get("trust_lab_ca", True) is not True or not os.path.exists(tool)):
+            return
+        sha = hashlib.sha256(pem.encode()).hexdigest()
+        if self.state.get("ca_trusted") == sha:
+            return
+        path = os.path.join(self.state_dir, "lab-ca.crt")
+        with open(path, "w", encoding="ascii") as fh:
+            fh.write(pem)
+        rc, out = self._run(["bash", tool, "trust", path], 120)
+        log("system certificate store: " + (out.strip().splitlines() or ["?"])[-1][:200] + ("" if rc == 0 else " (not added; see lab-ca.sh)"))
+        self.state["ca_trusted"] = sha                  # also after a failure: an unknown store stays unknown
+        self.save_state()
 
     # ------------------------------------------------------------ audit
     def run_audit(self):
@@ -1617,7 +1669,7 @@ class Agent:
         if res:
             payload["resources"] = res
         payload["client"] = {"version": self.client_version() or "", "auto": self.policy.get("auto_update") is True and not WINDOWS,
-                             "error": (self.state.get("client_bad") or {}).get("error", "")}
+                             "error": (self.state.get("client_bad") or {}).get("error", ""), "tls": bool(self.cfg.get("tls_ca_pem"))}
         payload["machine"] = machine_id()
         resp = self.call("/api/v1/agent/poll", payload)
         if self.state.pop("client_pending", None):
@@ -1627,6 +1679,9 @@ class Agent:
             self._resources_pending = None
             self.state["last_resources"] = res["at"]
             self.save_state()
+        if self.tls_move(resp.get("tls")):
+            return self.poll()                          # the rest of this answer is for the old address: ask again there
+        self.ca_trust()
         self.audit_minutes = int(resp.get("audit_minutes") or self.audit_minutes)
         try:
             self.resources_minutes = max(30, int(resp.get("resources_minutes") or self.resources_minutes))
@@ -2379,6 +2434,11 @@ class Agent:
                       f"LAB_BACKUP_DESKTOP_PASSWORD={dk['repo_password']}"]
         if conf.get("desktop_source"):
             lines.append(f"LAB_BACKUP_DESKTOP_SOURCE={conf['desktop_source']}")
+        if scheme == "https" and self.cfg.get("tls_ca_pem"):      # restic (Go) checks the backup server against this file only
+            ca = os.path.join(os.path.dirname(self._backup_paths()[3]), "lab-ca.crt")
+            if not self.dry_run:
+                _put(ca, self.cfg["tls_ca_pem"], 0o644, os.path.dirname(ca))      # public; the timers' users read it
+            lines.append(f"SSL_CERT_FILE={ca}")
         lines.append(f"LAB_BACKUP_DESKTOP_EXPECTED={self._backup_paths()[3]}")
         lines.append(f"LAB_BACKUP_SYNC_EXPECTED={self._sync_expected()}")
         lines.append(f"LAB_BACKUP_HOST_NAME={self.host}")        # restic's --host: the name the controller knows this host by

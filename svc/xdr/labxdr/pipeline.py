@@ -9,7 +9,7 @@ import collections, copy, hashlib, json, os, re, secrets, shutil, subprocess, sy
 from pathlib import Path
 
 from . import chat as chatmod
-from . import crypto, guard, triage
+from . import client, crypto, guard, triage
 from .activity import Activity
 from .backup import Backups
 from .client import Clients
@@ -174,6 +174,28 @@ class Controller:
             resp["backup"] = backup_extra
         if self.clients.version:
             resp["client"] = {"version": self.clients.version}      # the agent fetches it if its own policy allows updates
+        offer = client.tls_offer()
+        if offer:
+            resp["tls"] = offer
+        return resp
+
+    def agent_plain_poll(self, host, p):
+        """A poll on the plain port while HTTPS is on: nothing it says is used but its client version, and the answer only
+        helps it move. The huge interval keeps an agent from before HTTPS from sending an audit here meanwhile."""
+        with self.store.lock:
+            hs = self.store.state["hosts"].setdefault(host, {})
+            if time.time() - hs.get("plain", 0) > 86400:
+                self.activity.add("agent", "still connects without HTTPS: its reports are refused until it has moved (by itself with "
+                                  "automatic updates, else with the update line on Add client)", host, "MED")
+            hs["plain"] = time.time()
+            self.clients.on_poll(host, hs, p)
+            self.store.touch()
+        resp = {"jobs": [], "audit_minutes": 10 ** 8, "audit_now": False, "server_time": int(time.time()), "resources_minutes": 10 ** 8}
+        if self.clients.version:
+            resp["client"] = {"version": self.clients.version}
+        offer = client.tls_offer()
+        if offer:
+            resp["tls"] = offer
         return resp
 
     def agent_client(self, host, p):

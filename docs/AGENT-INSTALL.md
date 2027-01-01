@@ -25,8 +25,8 @@ Install Homelab XDR Kardinal on this machine for me.
 5. If it fails, show me its message and look it up under "When something fails" in INSTALL.md. Change deploy/.env only
    for what the message names (for example a port in use). Never delete a volume, a container or a file you did not make.
 6. Check: `docker compose ps` in homelab-xdr-kardinal/deploy shows every service running, and
-   `curl -fsS http://ADDRESS:8090/healthz` answers.
-7. Tell me the addresses, and that `./install.sh --passwords` shows my logins. Do not run that yourself, and do not open,
+   `curl -fsSLk http://ADDRESS:8090/healthz` answers.
+7. Tell me the addresses, the line the installer printed for trusting the certificate, and that `./install.sh --passwords` shows my logins. Do not run that yourself, and do not open,
    print or copy deploy/.env or deploy/secrets/: they hold my passwords.
    Then tell me the next step: Hosts > Add client in the console.
 ```

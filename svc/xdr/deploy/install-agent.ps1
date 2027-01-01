@@ -13,7 +13,8 @@ param(
   [string]$Python = '',
   [string]$WazuhManager = '',
   [string]$WazuhVersion = '',
-  [switch]$NoWazuh
+  [switch]$NoWazuh,
+  [switch]$NoSystemCa
 )
 $ErrorActionPreference = 'Stop'
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -28,6 +29,13 @@ Copy-Item -Force "$repo\svc\xdr\audit\lab-audit.ps1" "$dst\lab-audit.ps1"
 Copy-Item -Force $Config "$dst\agent.json"
 # only SYSTEM and Administrators may read the folder: agent.json holds the host secret
 icacls $dst /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+# the lab's HTTPS certificate authority: the agent has it in agent.json; Windows (Edge, Chrome) is told to trust it too
+$pem = [string](Get-Content -Raw "$dst\agent.json" | ConvertFrom-Json).tls_ca_pem
+if ($pem -and -not $NoSystemCa) {
+  Set-Content -Path "$dst\lab-ca.crt" -Value $pem -Encoding Ascii
+  Import-Certificate -FilePath "$dst\lab-ca.crt" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+  Write-Host "the lab's HTTPS certificates are trusted on this PC (-NoSystemCa to leave it alone)"
+}
 & $Python "$dst\labagent.py" --config "$dst\agent.json" selftest
 if ($LASTEXITCODE) { throw 'labagent selftest failed' }
 $action = New-ScheduledTaskAction -Execute $Python -Argument "`"$dst\labagent.py`" --config `"$dst\agent.json`" run" -WorkingDirectory $dst

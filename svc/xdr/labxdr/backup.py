@@ -18,7 +18,7 @@ Nothing here touches a host. The controller also:
 import hashlib, json, os, re, secrets, subprocess, threading, time
 from pathlib import Path
 
-from . import crypto
+from . import client, crypto
 from .store import HOST_RE, KEY_RE, utc, write_json
 
 MODES = ("claude", "full", "desktop", "sync")
@@ -286,6 +286,8 @@ class Backups:
         if not c["url"] or not (any(want.values()) or sched):
             return None
         out = {"url": c["url"]}
+        if client.https_only() and os.environ.get("LABXDR_BACKUP_HTTPS_URL") and (hs.get("client") or {}).get("tls"):
+            out["url"] = os.environ["LABXDR_BACKUP_HTTPS_URL"]      # an agent that has the CA: its login no longer travels in the clear
         if want["desktop"] or "desktop" in sched or want["sync"] or "sync" in sched:
             src = c["desktop_source"]
             d = crypto.backup_secrets(self.desktop_key())

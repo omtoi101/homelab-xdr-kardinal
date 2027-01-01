@@ -23,6 +23,7 @@
 #          --no-auto-update (this host takes new client code only when you run the installer; kept on re-runs)
 #          --auto-update (turn it back on)   --sync-now (then install the desktop look's missing packages and run this
 #          host's scheduled desktop sync once)
+#          --no-system-ca (the agent still checks the lab's HTTPS, but this system and its browsers are not told to trust it)
 #          --wazuh-manager ADDR, --wazuh-version X.Y.Z (override the enrollment's)   --wazuh-password-file FILE (authd)
 # It opens no port. Undo: systemctl disable --now labagent; rm -r /opt/labagent /etc/labagent /var/lib/labagent
 set -euo pipefail
@@ -31,13 +32,15 @@ repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 die() { echo "install-agent: $*" >&2; exit 1; }
 
-cfg=""; host=""; homes=(); stack="$repo/deploy"; packages=1; wazuh=1; wz_manager=""; wz_version=""; wz_pw=""; host_set=0; auto=""; sync_now=0
+cfg=""; host=""; homes=(); stack="$repo/deploy"; packages=1; wazuh=1; wz_manager=""; wz_version=""; wz_pw=""; host_set=0; auto=""; sync_now=0; sysca=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --host) host=${2:?--host needs a name}; host_set=1; shift 2 ;;
     --auto-update) auto=1; shift ;;
     --no-auto-update) auto=0; shift ;;
     --sync-now) sync_now=1; shift ;;
+    --no-system-ca) sysca=0; shift ;;
+    --system-ca) sysca=1; shift ;;
     --home) homes+=("${2:?--home needs a directory}"); shift 2 ;;
     --stack) stack=${2:?--stack needs the deploy/ directory}; shift 2 ;;
     --no-packages) packages=0; shift ;;
@@ -45,7 +48,7 @@ while [ $# -gt 0 ]; do
     --wazuh-manager) wz_manager=${2:?}; shift 2 ;;
     --wazuh-version) wz_version=${2:?}; shift 2 ;;
     --wazuh-password-file) wz_pw=${2:?}; shift 2 ;;
-    -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $1 (try --help)" ;;
     *) cfg=$1; shift ;;
   esac
@@ -161,6 +164,28 @@ if want or "auto_update" not in d:
 print("==> automatic client updates: " + ("on: this host installs new client code from the controller by itself (--no-auto-update to stop)"
                                           if d["auto_update"] is True else "off: run the installer to update (--auto-update to switch on)"))
 EOF
+# the lab's HTTPS certificate authority, for this system and its user's browsers (the agent itself has it in its config)
+python3 - /etc/labagent/policy.json /etc/labagent/agent.json "$tmp/lab-ca.crt" "$sysca" <<'EOF'
+import json, os, sys
+p, conf, out, want = sys.argv[1:]
+d = json.load(open(p))
+if want:
+    d["trust_lab_ca"] = want == "1"
+    fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        json.dump(d, fh, indent=1)
+    os.replace(p + ".tmp", p)
+pem = json.load(open(conf)).get("tls_ca_pem")
+if pem and d.get("trust_lab_ca", True) is True:
+    open(out, "w").write(pem)
+EOF
+if [ -s "$tmp/lab-ca.crt" ]; then
+  say "trusting the lab's HTTPS certificates on this system (--no-system-ca to leave it alone)"
+  bash /opt/labagent/lab-ca.sh trust "$tmp/lab-ca.crt" 2>&1 | tail -1 || echo "note: not added to the system store; the agent works regardless"
+  if [ -n "$sudo_user" ]; then
+    sudo -u "$sudo_user" env HOME="$sudo_home" bash -c 'f=$(mktemp) && cat > "$f" && bash /opt/labagent/lab-ca.sh browsers "$f"; rm -f "$f"' < "$tmp/lab-ca.crt" || true
+  fi
+fi
 install -m 644 "$repo/svc/xdr/deploy/labagent.service" /etc/systemd/system/labagent.service
 
 # ---- 5. Wazuh: adopt the agent that is here, or install one (a Wazuh problem never stops the lab agent's install) -----

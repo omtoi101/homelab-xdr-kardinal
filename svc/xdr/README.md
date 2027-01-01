@@ -201,6 +201,9 @@ sudoedit /etc/labxdr/labxdr.env       # LABXDR_DISCORD_TOKEN (or SLACK), LABXDR_
 sudo systemctl restart labxdr && lab-xdr check
 ```
 
+Agents need HTTPS: put a proxy with a certificate in front (or set `tls.cert` and `tls.key`), and in `labxdr.env` set
+`LABXDR_PUBLIC_URL=https://...` and, for a CA of your own, `LABXDR_TLS_CA=/path/to/ca.crt`.
+
 **Discord bot.** In the Developer Portal, create an application and a Bot, then copy the token into `labxdr.env`. You
 don't need the Message Content intent. Invite the bot with Send Messages, Embed Links, Add Reactions and Read Message
 History, ideally to a private `#lab-approvals` channel. Then turn on Developer Mode in Discord and copy the
@@ -210,11 +213,22 @@ channel id and *your* user id into `config.json`. Only ids in `approvers` can ap
 invite it to the channel, and set `chat.backend: "slack"`, the channel id, and your member id in `approvers`.
 
 **Each Linux host:** paste the line from the console's *Hosts -> Add client* or from `lab-xdr install-command HOST`
-([`labxdr/client.py`](labxdr/client.py), [`deploy/bootstrap.sh`](deploy/bootstrap.sh)). How it stays safe over plain HTTP:
+([`labxdr/client.py`](labxdr/client.py), [`deploy/bootstrap.sh`](deploy/bootstrap.sh)). It goes over HTTPS only
+(through the stack's Caddy), and does not take the network's word for anything:
 
-- the line pins the sha256 of `/install.sh`; the script holds no secret;
+- the line pins the sha256 of `/install.sh`, so `curl -k` is safe there: the script holds no secret, and it carries the
+  lab's certificate authority, which checks every call after it;
 - the token (one use, 1 h, one host name) is only ever used as an HMAC key; the host's secret comes back sealed with it;
 - a name that another machine is polling under is refused, and a machine that works under another name refuses the line.
+
+**HTTPS only.** With profile `https` (`LAB_SCHEME=https`; `install.sh` switches it on) agents connect to Caddy's `:18787`, checked
+against its CA alone (`tls_ca_pem` in `agent.json`). An agent from before that learns the address and the CA from a poll
+answer signed with its own key, tries them, moves, and never goes back to http; its backups move to `:18110` with it. The
+old port (`agents_listen`, 8787 on the LAN) then only gives that answer and the client files: it reads no report and hands out
+no job, backup login, installer or read API (HTTP 426). A host that cannot update itself (`auto_update: false`, Windows) shows
+as *refused: not on HTTPS* until you run its update line or installer. Without HTTPS, labxdr gives no install line for any address but
+`127.0.0.1`. The CA also goes into the host's system store, by the installer and, with `auto_update`, by the agent
+(`trust_lab_ca: false` or `--no-system-ca`: not).
 
 **Agents update themselves** when `auto_update` is true in `/etc/labagent/policy.json` (the installer sets it;
 `--no-auto-update` / `--auto-update` change it). The poll response names the version of the client files in this image
@@ -230,7 +244,7 @@ By hand instead, from a checkout on each host:
 
 ```bash
 # on the server: one secret per host; --home for each user whose home the audit should cover
-lab-xdr enroll gpu1 --out /tmp/gpu1.json --home /home/admin --controller http://192.168.1.10:8787
+lab-xdr enroll gpu1 --out /tmp/gpu1.json --home /home/admin --controller https://192.168.1.10:18787
 scp /tmp/gpu1.json admin@192.168.1.20:/tmp/ && rm /tmp/gpu1.json
 ```
 
@@ -280,7 +294,7 @@ because the agents relay them. The `llamacpp-*` jobs add tokens/s and KV cache u
 extras.
 
 **Hermes.** Hermes can read the XDR state for chat questions like "what is waiting for me?":
-`GET http://192.168.1.10:8787/api/v1/summary` with `Authorization: Bearer $LABXDR_READ_TOKEN`. Hermes
+`GET https://192.168.1.10:18787/api/v1/summary` with `Authorization: Bearer $LABXDR_READ_TOKEN`. Hermes
 cannot approve anything: that token is read-only, and decisions need the ops token plus the console's password step-up.
 
 ## Operate

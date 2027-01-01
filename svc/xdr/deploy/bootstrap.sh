@@ -11,6 +11,8 @@
 # the enrollment in /etc/labagent/agent.json and runs install-agent.sh from them.
 set -euo pipefail
 controller='@CONTROLLER@'
+# the certificate authority the controller's HTTPS is checked with (public; empty: the system's, or plain http on this machine)
+lab_ca='@LAB_CA@'
 case "$controller" in http://*|https://*) ;; *) echo "this is the template: fetch it from labxdr (/install.sh)" >&2; exit 2 ;; esac
 token=""; replace=0; rest=()
 while [ $# -gt 0 ]; do
@@ -31,10 +33,12 @@ if ! command -v python3 >/dev/null; then
   else echo "install python3 first" >&2; exit 1; fi
 fi
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-version=$(LAB_TOKEN="$token" python3 -I - "$controller" "$tmp" "$replace" <<'PY'
-import hashlib, hmac, json, os, pwd, re, secrets, socket, sys, time, urllib.error, urllib.request
+version=$(LAB_TOKEN="$token" LAB_CA="$lab_ca" python3 -I - "$controller" "$tmp" "$replace" <<'PY'
+import hashlib, hmac, json, os, pwd, re, secrets, socket, ssl, sys, time, urllib.error, urllib.request
 controller, tmp, replace = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
 CONF = "/etc/labagent/agent.json"
+CA = (os.environ.get("LAB_CA", "").strip() + "\n").lstrip("\n")
+TLS = ssl.create_default_context(cadata=CA or None) if controller.startswith("https") else None
 
 
 def die(msg):
@@ -53,7 +57,7 @@ def call(path, who, key, payload):
         "Content-Type": "application/json", "X-Lab-Host": who, "X-Lab-Ts": ts, "X-Lab-Nonce": nonce,
         "X-Lab-Sig": mac(key, "POST", path, ts, nonce, digest(body))})
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with urllib.request.urlopen(req, timeout=60, context=TLS) as r:
             data, sig = r.read(), r.headers.get("X-Lab-Sig", "")
     except urllib.error.HTTPError as e:
         with e:
@@ -120,8 +124,9 @@ if status == 200 and m and m.group(3) != have["host"] and not replace:
         f"  Meant another machine? Run it there. To rename this one, add --replace before the closing quote.")
 if status == 200 and not (m and m.group(3) != have["host"]):
     print(f"==> this machine is enrolled as '{have['host']}': updating its client", file=sys.stderr)
-    if have["controller"].rstrip("/") != controller and where == CONF:
-        save(dict(have, controller=controller))
+    if where == CONF and (have["controller"].rstrip("/"), have.get("tls_ca_pem", "")) != (controller, CA):
+        have = {k: v for k, v in have.items() if k != "tls_ca_pem"}
+        save(dict(have, controller=controller, **({"tls_ca_pem": CA} if CA else {})))
 elif m:
     tid, key, host = m.group(1), bytes.fromhex(m.group(2)), m.group(3)
     try:
