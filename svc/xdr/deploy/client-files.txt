@@ -23,6 +23,7 @@
 755 svc/backup/claude/backup.sh              backup/claude/backup.sh
 755 svc/backup/claude/restore.sh             backup/claude/restore.sh
 644 svc/backup/claude/config/items.conf      backup/claude/config/items.conf
+755 deploy/lab-ca.sh                         lab-ca.sh
 755 svc/xdr/deploy/install-agent.sh          -
 755 svc/xdr/deploy/wazuh-agent.sh            -
 644 svc/xdr/deploy/client-files.txt          -

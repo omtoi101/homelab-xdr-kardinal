@@ -141,7 +141,7 @@ same line. Extra homes go before its closing quote (`--home /home/admin --home /
 On the controller, create one secret per host. `--home` names each user whose home the audit should cover:
 
 ```bash
-lab-xdr enroll gpu1 --out /tmp/gpu1.json --home /home/admin --controller http://192.168.1.10:8787
+lab-xdr enroll gpu1 --out /tmp/gpu1.json --home /home/admin --controller https://192.168.1.10:18787
 ```
 
 ```bash

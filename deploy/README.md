@@ -159,12 +159,12 @@ Open the console, **Hosts -> Add client**, name the host, enter your password, a
 terminal on that host:
 
 ```bash
-sudo bash -c 'f=$(mktemp) && curl -fsSL http://LAB_BIND:8787/install.sh -o $f && echo "SHA256  $f" | sha256sum -c --quiet && bash $f --token ...'
+sudo bash -c 'f=$(mktemp) && curl -fsSLk https://LAB_BIND:18787/install.sh -o $f && echo "SHA256  $f" | sha256sum -c --quiet && bash $f --token ...'
 ```
 
 It needs no checkout and no config file. It installs what is missing (python3, perl, restic), enrolls the host, sets up
 the agent, its policy, its service and the Wazuh agent, and is safe to run again. The token works once, for an hour, for
-that host name; the line pins the script's hash, and the host's key comes back encrypted with the token's key, so none of
+that host name; the line pins the script's hash (so `-k`, on a host that does not know the lab's certificate yet, is safe), and the host's key comes back encrypted with the token's key, so none of
 it depends on the LAN being quiet. On a name that is enrolled already, the host keeps its key and its backups. A machine
 that works under another name refuses the line (`--replace` renames it). The same line from a shell on the stack host:
 
@@ -377,7 +377,7 @@ It issues its own certificates from an internal CA: no public name, no Let's Enc
 | the console | `https://LAB_BIND` (and `https://LAB_BIND:8090`) |
 | Grafana, the start page, T3 Code, Hermes (T3), Forgejo | their usual ports, HTTPS only: `https://LAB_BIND:3000`, `:8091`, `:8097`, `:9119`, `:3001` (`http://` on the same port redirects) |
 | Wazuh's dashboard (with `docker-compose.wazuh.yml`) | `https://LAB_BIND:5601`, its own certificate checked against Wazuh's root CA. Bind wazuh-docker's dashboard to `127.0.0.1:5601` |
-| labxdr, the backup server, MCP, OmniRoute | an HTTPS twin at port + 10000: `:18787`, `:18110`, `:18095`, `:30128`. The plain-HTTP port stays for the clients already using it (agents, restic, MCP clients, OmniRoute callers); move a client to its twin once its host trusts the CA |
+| labxdr, the backup server, MCP, OmniRoute | an HTTPS twin at port + 10000: `:18787`, `:18110`, `:18095`, `:30128`. Agents use only the twin: their old port just sends them there. The other plain-HTTP ports stay for clients already using them (MCP clients, OmniRoute callers, a manual restic); move one once its host trusts the CA |
 | names, optional | with `LAB_TLS_DOMAIN=DOMAIN`: `lab.`, `home.`, `grafana.`, `git.`, `t3code.`, `hermes.`, `omniroute.`, `labxdr.`, `mcp.`, `backup.`, `wazuh.` under it, on 443, once your DNS (router, Pi-hole, or `/etc/hosts`) points them at `LAB_BIND`. More sites: `caddy/sites.d/*.caddy` (not in git). Any other names per site: `LAB_TLS_NAMES` (`grafana=grafana.home.lan git=git.home.lan ...`) |
 | another proxy in front | `LAB_TRUSTED_PROXIES` (its address) so the console still sees each client's own address; `LAB_CONSOLE_PUBLIC_URL`, `LAB_GRAFANA_PUBLIC_URL`, `LAB_FORGEJO_PUBLIC_URL`, `T3CODE_PUBLIC_URL`, `LAB_T3_HERMES_PUBLIC_URL`, `LAB_OMNIROUTE_PUBLIC_URL` for the URLs they hand out and the console's and dashboard's links (T3 and Hermes keep reaching Forgejo directly: git rewrites its public URL to `LAB_BIND`) |
 
@@ -391,12 +391,13 @@ LAB_CONSOLE_PUBLIC_URL=https://lab.home.lan        # and the other *_PUBLIC_URL 
 
 Wazuh's link in findings is `wazuh.dashboard_url` in `config/labxdr.local.json` (`https://wazuh.home.lan`).
 
-Turn it on: add `https` to `COMPOSE_PROFILES`, set `LAB_SCHEME=https` (links, Grafana's and Forgejo's root URL, T3's
+`install.sh` turns it on for every address but `127.0.0.1`. By hand: add `https` to `COMPOSE_PROFILES`, set `LAB_SCHEME=https` (links, Grafana's and Forgejo's root URL, T3's
 pairing links, the chat's console links) and `LAB_UI_BIND=127.0.0.1` (the UIs' own ports leave the LAN; Caddy holds
 those numbers now), `LAB_OMNIROUTE_WEB_PORT=30128`, then `docker compose up -d`. Port 443 must be free (wazuh-docker
 publishes its dashboard there by default).
 
-Trust the CA once per device. Its root certificate is public and served at `http://LAB_BIND/lab-ca.crt`; its private key
+Trust the CA once per device. Hosts with the lab agent do it by themselves; for another Linux device the console's *Add client* page
+and `docker compose exec labxdr lab-xdr trust-command` give one line. By hand: its root certificate is public and served at `http://LAB_BIND/lab-ca.crt`; its private key
 never leaves the `caddy-data` volume (back that volume up, or every device must trust a new CA). On the server,
 `./lab-ca.sh fingerprint` prints its SHA-256; on a Linux device:
 
@@ -412,7 +413,7 @@ If another proxy serves your names with its own CA, install that one beside this
 LAB_CA_NAME=home-lan-root bash lab-ca.sh install http://192.168.1.10/root.crt <its fingerprint, read on that host>
 ```
 
-It refuses a certificate with another fingerprint, adds it to the system store (Arch/CachyOS/Manjaro, Debian, Fedora)
+It refuses a certificate with another fingerprint, adds it to the system store (Arch/CachyOS/Manjaro, Debian, Fedora, openSUSE)
 and, with `certutil` (package `nss`/`libnss3-tools`), to Chrome's and Firefox's stores. Windows: import `lab-ca.crt`
 into *Trusted Root Certification Authorities* (`certutil -addstore Root lab-ca.crt` as administrator). Android/iOS:
 install it as a CA certificate in the security settings.
@@ -464,7 +465,8 @@ cAdvisor:
   In chat, a ✅ decides only urgent (HIGH) requests (`chat.reaction_approvals`). The dashboard is the console's
   internal read-only data source: GET and HEAD only, no published port, a read-only spool mount.
 - **Agents are authenticated, not the network.** Every agent request is HMAC-signed with that host's secret and
-  checked for replays and clock skew. A stranger who can reach port 8787 can do nothing.
+  checked for replays and clock skew. With HTTPS on, they also
+  travel encrypted and check the server against the lab's own CA; the old plain port only tells older agents to move.
 - **Secrets stay out of git.** `.env` is mode 600 and gitignored. `secrets/` is mode 700, and the deploy tests fail on
   a secret-looking literal. The files in `secrets/` are mode 644, because the Prometheus and Alertmanager containers
   run as `nobody` and must read them, so it is the directory and the host that protect them. Each file is mounted on

@@ -11,7 +11,7 @@
   home paths and addresses are masked first. A model can only propose from a fixed list; it cannot approve or run anything.
 
 Keep the stack on a LAN or VPN. The web pages and the agents' connection are plain HTTP unless you turn on
-[HTTPS](deploy/README.md#https); agent requests are signed either way. The full model is in
+[HTTPS](deploy/README.md#https); agents use HTTPS only, and their requests are signed as well. The full model is in
 [deploy/README.md](deploy/README.md#security-model).
 
 ## Reporting a problem

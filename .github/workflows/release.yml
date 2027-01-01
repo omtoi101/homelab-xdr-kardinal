@@ -13,7 +13,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - run: bash tests/run_tests.sh core
       - run: bash tests/run_tests.sh deploy
       - run: bash deploy/smoke.sh

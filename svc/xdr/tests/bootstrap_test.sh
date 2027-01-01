@@ -29,7 +29,7 @@ field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.ar
 
 # a controller that serves its own copy of the repo, so the "new release" below can be made
 mkdir -p "$m/repo/svc"
-cp -R bridge contracts "$m/repo/"; cp -R svc/xdr "$m/repo/svc/"; mkdir "$m/repo/svc/backup"
+cp -R bridge contracts "$m/repo/"; cp -R svc/xdr "$m/repo/svc/"; mkdir "$m/repo/deploy"; cp deploy/lab-ca.sh "$m/repo/deploy/"; mkdir "$m/repo/svc/backup"
 (cd svc/backup && cp -R lab-backup lab-desktop fileserver-mount.sh desktop-deps.sh lib config claude "$m/repo/svc/backup/")
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 export LABXDR_PUBLIC_URL="http://127.0.0.1:$port" LABXDR_CONFIG="$m/labxdr.json" LABXDR_READ_TOKEN=read-tok
@@ -118,3 +118,38 @@ grep -q "update kept" "$m/agent.log" || { cat "$m/agent.log"; fail "the agent di
 cmp -s "$m/repo/svc/backup/lib/common.sh" /opt/labagent/backup/lib/common.sh && kill -0 "$agent" || fail "new code in place, same process id"
 [ "$(state third)" = current ] || fail "the console sees the new version"
 echo "ok: a running agent updated itself to the new release and kept polling"
+
+# HTTPS switched on: the same running agent moves by itself (the old port only redirects), this system trusts the CA, a new
+# host gets both from its line. labxdr's own TLS stands in for Caddy.
+command -v openssl >/dev/null || { echo "skip: https (no openssl)"; exit 0; }
+mount -t tmpfs tmpfs /usr/local/share; rm -rf /etc/ca-certificates /etc/pki
+printf '#!/bin/sh\necho "update-ca-certificates" >> %s/log\n' "$m" > "$m/bin/update-ca-certificates"; chmod +x "$m/bin/update-ca-certificates"
+(cd "$m" && openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.crt -days 2 -subj "/CN=lab test ca" -addext keyUsage=critical,keyCertSign,cRLSign &&
+  openssl req -newkey rsa:2048 -nodes -keyout leaf.key -out leaf.csr -subj /CN=x &&
+  printf 'subjectAltName=IP:127.0.0.1\nauthorityKeyIdentifier=keyid\n' > ext &&
+  openssl x509 -req -in leaf.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile ext -out leaf.crt) >/dev/null 2>&1 || fail "test certificates"
+kill "$server"; wait "$server" 2>/dev/null || true
+tls_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+python3 - "$LABXDR_CONFIG" "$tls_port" "$port" "$m" <<'PY'
+import json, sys
+p, tls, plain, m = sys.argv[1:]
+d = json.load(open(p)); d.update(listen="127.0.0.1:" + tls, agents_listen="127.0.0.1:" + plain, tls={"cert": m + "/leaf.crt", "key": m + "/leaf.key"}); json.dump(d, open(p, "w"))
+PY
+export LAB_SCHEME=https LABXDR_HTTPS_URL="https://127.0.0.1:$tls_port" LABXDR_TLS_CA="$m/ca.crt"
+serve
+for _ in $(seq 60); do grep -q "now connects over HTTPS" "$m/agent.log" && [ -s /usr/local/share/ca-certificates/lab-caddy-root.crt ] && break; sleep 1; done
+grep -q "now connects over HTTPS" "$m/agent.log" || { tail -5 "$m/agent.log"; fail "the running agent did not move to HTTPS"; }
+[ "$(field /etc/labagent/agent.json controller)" = "$LABXDR_HTTPS_URL" ] && [ "$(stat -c %a /etc/labagent/agent.json)" = 600 ] || fail "its config"
+cmp -s "$m/ca.crt" /usr/local/share/ca-certificates/lab-caddy-root.crt && grep -q update-ca-certificates "$m/log" || fail "the system trusts the CA"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$LABXDR_PUBLIC_URL/install.sh")" = 426 ] || fail "the plain port serves no installer"
+kill "$agent"; rm -rf /etc/labagent /opt/labagent /usr/local/share/ca-certificates
+fresh=$(xdr install-command fresh 2>/dev/null)
+sh -c "$fresh" >"$m/out" 2>&1 || fail "the line over HTTPS"
+[ "$(field /etc/labagent/agent.json controller)" = "$LABXDR_HTTPS_URL" ] && [ -s /usr/local/share/ca-certificates/lab-caddy-root.crt ] || fail "enrolled over HTTPS with the CA"
+python3 /opt/labagent/labagent.py once >"$m/out" 2>&1 || fail "polls over HTTPS"
+rm -rf /usr/local/share/ca-certificates
+sh -c "$(xdr install-command | sed "s/'$/ --no-system-ca'/")" >"$m/out" 2>&1 || fail "--no-system-ca"
+[ ! -e /usr/local/share/ca-certificates ] && [ "$(field /etc/labagent/policy.json trust_lab_ca)" = False ] || fail "--no-system-ca leaves the system alone"
+sh -c "$(xdr trust-command)" >"$m/out" 2>&1 || fail "the trust line"
+[ -s /usr/local/share/ca-certificates/lab-caddy-root.crt ] || fail "the trust line adds the CA"
+echo "ok: HTTPS on: a running agent moves by itself, a new one enrolls over it, both trust the CA, the plain port only redirects"

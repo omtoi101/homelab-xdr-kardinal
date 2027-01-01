@@ -4,7 +4,7 @@ The loop: agent audits (fake audit that reads real file modes) -> report -> cycl
 approval requests in Discord -> reactions (approver / non-approver / reject) -> job -> agent executes the playbook on
 real files -> result -> re-audit -> verified. Plus rollback, expiry, replay, tampering, prompt injection, contracts.
 """
-import copy, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
+import ssl, copy, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
 from unittest import mock
 from pathlib import Path
 
@@ -753,7 +753,8 @@ class CLI(unittest.TestCase):
     def test_enroll_check_and_ledger(self):
         with tempfile.TemporaryDirectory() as t:
             cfgp = Path(t, "c.json"); cfgp.write_text(json.dumps({"data_dir": t + "/d", "spool": t + "/s", "listen": "192.168.1.10:8787"}))
-            run = lambda *a: subprocess.run([sys.executable, str(XDR / "lab-xdr"), "--config", str(cfgp), *a], capture_output=True, text=True)
+            run = lambda *a: subprocess.run([sys.executable, str(XDR / "lab-xdr"), "--config", str(cfgp), *a], capture_output=True, text=True,
+                                            env=dict(os.environ, LABXDR_PUBLIC_URL="https://192.168.1.10:18787"))
             r = run("enroll", "kali", "--out", t + "/agent.json", "--home", "/home/kali")
             self.assertEqual(r.returncode, 0, r.stderr)
             ac = json.loads(Path(t, "agent.json").read_text())
@@ -783,13 +784,13 @@ class CLI(unittest.TestCase):
             self.assertFalse(Path(t, "a.json").exists())
             self.assertNotIn("gpu1", json.loads(Path(t, "d", "agents.json").read_text()) if Path(t, "d", "agents.json").exists() else {},
                              "a refused enroll must not leave a secret behind")
-            r = run({"LABXDR_PUBLIC_URL": "http://192.168.1.10:8787"}, "enroll", "gpu1", "--out", t + "/a.json")
+            r = run({"LABXDR_PUBLIC_URL": "https://192.168.1.10:18787"}, "enroll", "gpu1", "--out", t + "/a.json")
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(json.loads(Path(t, "a.json").read_text())["controller"], "http://192.168.1.10:8787")
-            r = run({"LABXDR_PUBLIC_URL": "http://192.168.1.10:8787"}, "enroll", "pve", "--controller", "http://10.0.0.5:8787", "--out", t + "/b.json")
-            self.assertEqual(json.loads(Path(t, "b.json").read_text())["controller"], "http://10.0.0.5:8787", "--controller wins")
+            self.assertEqual(json.loads(Path(t, "a.json").read_text())["controller"], "https://192.168.1.10:18787")
+            r = run({"LABXDR_PUBLIC_URL": "https://192.168.1.10:18787"}, "enroll", "pve", "--controller", "https://10.0.0.5:18787", "--out", t + "/b.json")
+            self.assertEqual(json.loads(Path(t, "b.json").read_text())["controller"], "https://10.0.0.5:18787", "--controller wins")
             self.assertNotEqual(run({}, "check").returncode, 0, "0.0.0.0 with nothing published: still refused")
-            r = run({"LABXDR_PUBLISHED_ON": "192.168.1.10"}, "check")
+            r = run({"LABXDR_PUBLISHED_ON": "192.168.1.10", "LABXDR_PUBLIC_URL": "https://192.168.1.10:18787"}, "check")
             self.assertIn("published on 192.168.1.10", r.stdout)
             self.assertEqual(r.returncode, 0, r.stdout)
             self.assertNotEqual(run({"LABXDR_PUBLISHED_ON": "0.0.0.0"}, "check").returncode, 0, "published on 0.0.0.0 is still refused")
@@ -1056,11 +1057,11 @@ class ReviewFixes(unittest.TestCase):
             cfgp = Path(t, "c.json"); cfgp.write_text(json.dumps({"data_dir": t + "/d", "spool": t + "/s", "listen": "0.0.0.0:8787"}))
             base = {k: v for k, v in os.environ.items() if k not in ("LABXDR_PUBLIC_URL", "LABXDR_PUBLISHED_ON")}
             run = lambda env, *a: subprocess.run([sys.executable, str(XDR / "lab-xdr"), "--config", str(cfgp), *a], capture_output=True, text=True, env=dict(base, **env))
-            for url in ("https://xdr.lab.lan", "https://xdr.lab.lan/", "http://192.168.1.10", "http://[fd00::15]:8787"):
+            for url in ("https://xdr.lab.lan", "https://xdr.lab.lan/", "http://127.0.0.1:8787", "https://[fd00::15]:8787"):
                 r = run({}, "enroll", "h" + str(abs(hash(url)) % 1000), "--controller", url, "--out", t + "/a.json")
                 self.assertEqual(r.returncode, 0, f"{url}: {r.stderr}")
                 self.assertEqual(json.loads(Path(t, "a.json").read_text())["controller"], url)
-            for url in ("http://0.0.0.0:8787", "http://[::]:8787", "xdr.lan:8787", "ftp://xdr.lan"):
+            for url in ("http://0.0.0.0:8787", "http://[::]:8787", "xdr.lan:8787", "ftp://xdr.lan", "http://192.168.1.10:8787", "http://xdr.lan"):
                 self.assertEqual(run({}, "enroll", "bad", "--controller", url).returncode, 2, url)
             for pub in ("[::]", "::", "0.0.0.0"):
                 self.assertNotEqual(run({"LABXDR_PUBLISHED_ON": pub}, "check").returncode, 0, pub)
@@ -2286,6 +2287,157 @@ class ClientInstallAndUpdate(unittest.TestCase):
         c = labagent.Agent(a.cfg_path); c.client_dir = d
         c.poll()
         self.assertFalse(c.restart, "the version that failed is not tried again")
+
+
+@unittest.skipUnless(shutil.which("openssl"), "needs openssl")
+class HttpsOnly(ClientInstallAndUpdate):
+    """With Caddy on, agents work over HTTPS only, and get its CA without trusting the network. (The inherited tests run too:
+    everything about enrolling and updating also holds with HTTPS on; `lab.url` is then what Caddy reaches.)"""
+
+    def setUp(self):
+        super().setUp()
+        from labxdr import server
+        d = os.path.join(self.lab.t, "tls"); os.makedirs(d)
+        self.ca, self.cert = self.make_ca(d, "ca")
+        self.tls = server.Server(("127.0.0.1", 0), server.Handler)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(*self.cert)
+        self.tls.socket = ctx.wrap_socket(self.tls.socket, server_side=True)
+        self.ctl.cfg["agents_listen"] = "127.0.0.1:0"
+        self.plain = server.make_plain_server(self.ctl)
+        for s in (self.tls, self.plain):
+            threading.Thread(target=s.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+            self.addCleanup(s.server_close); self.addCleanup(s.shutdown)
+        self.https = f"https://127.0.0.1:{self.tls.server_address[1]}"
+        self.http = f"http://127.0.0.1:{self.plain.server_address[1]}"
+        self.on()
+
+    def on(self):
+        os.environ.update(LAB_SCHEME="https", LABXDR_HTTPS_URL=self.https, LABXDR_TLS_CA=self.ca, LABXDR_BACKUP_HTTPS_URL="https://127.0.0.1:18110")
+
+    @staticmethod
+    def make_ca(d, name):
+        run = lambda *a: subprocess.run(["openssl", *a], cwd=d, check=True, capture_output=True)
+        run("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", name + ".key", "-out", name + ".crt", "-days", "2",
+            "-subj", "/CN=test " + name, "-addext", "keyUsage=critical,keyCertSign,cRLSign")
+        run("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", name + "-leaf.key", "-out", name + ".csr", "-subj", "/CN=x")
+        Path(d, name + ".ext").write_text("subjectAltName=IP:127.0.0.1\nauthorityKeyIdentifier=keyid\nbasicConstraints=CA:FALSE\n")
+        run("x509", "-req", "-in", name + ".csr", "-CA", name + ".crt", "-CAkey", name + ".key", "-CAcreateserial", "-days", "2", "-extfile", name + ".ext",
+            "-out", name + "-leaf.crt")
+        return os.path.join(d, name + ".crt"), (os.path.join(d, name + "-leaf.crt"), os.path.join(d, name + "-leaf.key"))
+
+    # ---- what the inherited tests must see changed
+    def test_the_line_pins_the_script_it_downloads(self):
+        code, script = self.lab.get("/install.sh")
+        self.assertEqual(code, 200)
+        self.assertIn(f"controller='{self.https}'", script)
+        self.assertIn(Path(self.ca).read_text().strip(), script, "the CA travels inside the script whose sha256 the line pins")
+        cmd = self.ctl.clients.command()
+        self.assertIn(hashlib.sha256(script.encode()).hexdigest(), cmd)
+        self.assertIn(f"curl -fsSLk {self.https}/install.sh", cmd)
+        self.assertEqual(subprocess.run(["bash", "-n"], input=script.encode()).returncode, 0)
+        code, script = self.lab.get("/trust.sh")
+        line = self.ctl.clients.trust_command()
+        self.assertIn(hashlib.sha256(script.encode()).hexdigest(), line)
+        self.assertEqual((line.count("'"), "sudo" in line, subprocess.run(["bash", "-n"], input=script.encode()).returncode), (2, False, 0))
+
+    def test_a_token_enrolls_one_host_once_and_seals_its_secret(self):
+        tid, key, _ = self.mint("lap")
+        d = self.signed("/api/v1/agent/enroll", tid, key, {"hostname": "x"})[1]
+        self.assertEqual((d["config"]["controller"], d["config"]["tls_ca_pem"]), (self.https, Path(self.ca).read_text()))
+
+    # ---- HTTPS only
+    def plain_get(self, path):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(self.http + path, headers={"Authorization": "Bearer read-tok"}), timeout=5) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code
+
+    def old_agent(self):
+        a = self.lab.agent
+        a.cfg["controller"] = self.http
+        Path(a.cfg_path).write_text(json.dumps(a.cfg)); os.chmod(a.cfg_path, 0o600)
+        return a
+
+    def test_the_plain_port_does_no_work(self):
+        for p in ("/install.sh", "/trust.sh", "/api/v1/summary", "/api/v1/clients", "/metrics"):
+            self.assertEqual(self.plain_get(p), 426, p)
+        self.assertEqual(self.plain_get("/healthz"), 200)
+        a = self.old_agent()
+        self.ctl.store.state["hosts"].setdefault("homeserver", {})["audit_now"] = True
+        d = a.call("/api/v1/agent/poll", {"stats": {"cpu": 1}, "client": {"version": "local"}})
+        self.assertEqual(set(d) - {"jobs", "audit_minutes", "audit_now", "server_time", "resources_minutes", "client", "tls"}, set())
+        self.assertEqual((d["jobs"], d["audit_now"]), ([], False))
+        self.assertGreater(d["audit_minutes"] * 60, time.time(), "an agent from before HTTPS must not find an audit due")
+        hs = self.ctl.store.state["hosts"]["homeserver"]
+        self.assertNotIn("stats", hs); self.assertNotIn("last_seen", hs)
+        for p in ("report", "result", "enroll"):
+            with self.assertRaisesRegex(RuntimeError, "426"):
+                a.call("/api/v1/agent/" + p, {})
+        self.assertEqual(self.state_of(), "plain")
+        a.cfg["controller"] = self.https; a.cfg["tls_ca_pem"] = Path(self.ca).read_text()
+        a.poll()
+        self.assertNotEqual(self.state_of(), "plain")
+
+    def test_an_agent_moves_by_itself_and_never_back(self):
+        a = self.old_agent()
+        a.poll()
+        saved = json.loads(Path(a.cfg_path).read_text())
+        self.assertEqual((saved["controller"], saved["tls_ca_pem"], saved["host"]), (self.https, Path(self.ca).read_text(), "homeserver"))
+        self.assertEqual(mode(a.cfg_path), "600")
+        self.assertTrue(self.ctl.store.state["hosts"]["homeserver"]["last_seen"], "the same poll went on over HTTPS")
+        self.assertTrue(next(h for h in self.ctl.clients.view()["hosts"] if h["host"] == "homeserver")["tls"])
+        for bad in ({"controller": self.http, "ca": saved["tls_ca_pem"]}, {"controller": self.https, "ca": ""}, {"controller": self.https + "/x", "ca": saved["tls_ca_pem"]},
+                    {"controller": "https://127.0.0.1:1", "ca": saved["tls_ca_pem"]}, None, "x"):
+            self.assertFalse(a.tls_move(bad), bad)
+        self.assertEqual(json.loads(Path(a.cfg_path).read_text()), saved)
+
+    def test_a_server_with_another_ca_is_refused(self):
+        other, _ = self.make_ca(os.path.join(self.lab.t, "tls"), "other")
+        a = self.old_agent()
+        os.environ["LABXDR_TLS_CA"] = other                       # Caddy answers with a certificate this CA did not sign
+        self.assertFalse(a.tls_move(a.call("/api/v1/agent/poll", {})["tls"]))
+        self.assertEqual(json.loads(Path(a.cfg_path).read_text())["controller"], self.http, "stays, and tries again")
+        a.cfg.update(controller=self.https, tls_ca_pem=Path(other).read_text())
+        with self.assertRaises(labagent.Unreachable):
+            a.poll()
+        a.cfg.pop("tls_ca_pem")
+        with self.assertRaises(labagent.Unreachable):
+            a.poll()                                              # nor with the system's CAs
+
+    def test_backups_follow_and_check_the_same_ca(self):
+        os.environ["LABXDR_BACKUP_URL"] = "http://127.0.0.1:8110"
+        self.ctl.cfg["backup"] = dict(self.ctl.cfg["backup"], hosts={"homeserver": {"full": True}})
+        hs = self.ctl.store.state["hosts"].setdefault("homeserver", {})
+        self.assertEqual(self.ctl.backups.poll_extra("homeserver", hs)["url"], "http://127.0.0.1:8110", "an agent without the CA could not connect")
+        hs["client"] = {"tls": True}
+        self.assertEqual(self.ctl.backups.poll_extra("homeserver", hs)["url"], "https://127.0.0.1:18110")
+        a = self.lab.agent
+        a.cfg["tls_ca_pem"] = Path(self.ca).read_text()
+        a.policy.update(backup_env=os.path.join(self.lab.t, "backup.env"), backup_shared_dir=os.path.join(self.lab.t, "shared"))
+        self.assertTrue(a._write_backup_env({"url": "https://127.0.0.1:18110"}))
+        env = dict(l.split("=", 1) for l in Path(a.policy["backup_env"]).read_text().splitlines())
+        self.assertTrue(env["RESTIC_REPOSITORY"].startswith("rest:https://homeserver:"))
+        self.assertEqual((Path(env["SSL_CERT_FILE"]).read_text(), mode(env["SSL_CERT_FILE"])), (a.cfg["tls_ca_pem"], "644"))
+
+    def test_the_system_store_only_when_this_host_takes_updates(self):
+        a, d = self.installed(auto=False)
+        a.cfg["tls_ca_pem"] = Path(self.ca).read_text()
+        with mock.patch.object(a, "_run", return_value=(0, "system trust: added")) as run, mock.patch.object(labagent.os, "geteuid", return_value=0):
+            a.ca_trust(); run.assert_not_called()
+            a.policy.update(auto_update=True, trust_lab_ca=False)
+            a.ca_trust(); run.assert_not_called()
+            a.policy["trust_lab_ca"] = True
+            a.ca_trust(); a.ca_trust()
+            run.assert_called_once()
+            self.assertEqual(run.call_args[0][0][:3], ["bash", os.path.join(d, "lab-ca.sh"), "trust"])
+
+    def test_nothing_is_handed_out_before_caddy_has_its_ca(self):
+        os.environ["LABXDR_TLS_CA"] = os.path.join(self.lab.t, "none")
+        self.assertRaisesRegex(ValueError, "Caddy has not made", self.ctl.clients.command)
+        self.assertIsNone(self.ctl.clients.trust_command())
+        self.assertNotIn("tls", self.old_agent().call("/api/v1/agent/poll", {}))
 
 
 if __name__ == "__main__":

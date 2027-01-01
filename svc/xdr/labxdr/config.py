@@ -88,6 +88,7 @@ DEFAULTS = {
     "ops_token_env": "LABXDR_OPS_TOKEN",            # bearer for POST /api/v1/ops (queue a cycle or an audit; the admin panel). Unset = no route
     "alerts_token_env": "LABXDR_ALERTS_TOKEN",      # bearer for POST /api/v1/alerts (Alertmanager -> chat relay, notify-only). Unset = no route
     "tls": {"cert": None, "key": None},
+    "agents_listen": "",                            # a second port, for agents only (the stack publishes it): with HTTPS on it only sends them there
     # Per-host scheduled backups (svc/backup lab-backup), switched on per host in the admin panel. A switch only makes a
     # proposal: the approval gate decides, and the agent installs a fixed systemd timer (playbook backup.schedule).
     "backup": {

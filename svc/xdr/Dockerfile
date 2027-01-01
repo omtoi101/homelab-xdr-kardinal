@@ -21,6 +21,7 @@ COPY svc/backup/lib /app/svc/backup/lib
 COPY svc/backup/config /app/svc/backup/config
 COPY svc/backup/claude/backup.sh svc/backup/claude/restore.sh /app/svc/backup/claude/
 COPY svc/backup/claude/config/items.conf /app/svc/backup/claude/config/
+COPY deploy/lab-ca.sh /app/deploy/
 RUN python3 -c "import sys; sys.path.insert(0, '/app/svc/xdr'); from labxdr import client; print('client', client.build('/app')['version'][:12])"
 
 # Unprivileged user with a FIXED uid/gid: the dashboard reads the spool (files mode 0640) through this group

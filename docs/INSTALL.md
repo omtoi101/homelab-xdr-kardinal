@@ -9,7 +9,7 @@
 | Disk | 15 GB free, more for backups |
 | Software | Docker Engine with the compose plugin, and `curl`; `git` to build from source. The set-up uses Python 3.8+, from a container when the server has none |
 | Your user | may use Docker (`docker info` works without `sudo`) |
-| Free ports | 8090, 8787, 3000; 8110 with backups; 20128 with AI; 8091 with the start page; on 127.0.0.1: 9090, 3100, and 9093 with alerts |
+| Free ports | 80, 443, 8090, 8787, 3000, and for HTTPS 18787, 18110, 18095, 30128; 8110 with backups; 20128 with AI; 8091 with the start page; on 127.0.0.1: 9090, 3100, and 9093 with alerts |
 | Clients | Linux with systemd, Proxmox, or Windows 10/11 |
 
 Install Docker with [its own instructions](https://docs.docker.com/engine/install/). To let your user use it:
@@ -100,6 +100,22 @@ Add it to an existing installation the same way:
   firewall or a key so that the rest of the LAN cannot.
 - To use several servers, or change the model later: [svc/gateway/README.md](../svc/gateway/README.md).
 
+## Trust the certificate
+
+Everything that leaves the server is encrypted, with certificates from the lab's own authority (Caddy makes it on the first
+start; nothing leaves your network). A browser warns until the device trusts it:
+
+| Device | How |
+|---|---|
+| A host with the lab agent | by itself, when it is added or updates itself. `--no-system-ca` on its line leaves the system alone |
+| Another Linux device | the line under *Trust this lab's certificate* on **Hosts > Add client**, or from `docker compose exec labxdr lab-xdr trust-command` in `deploy/` |
+| Windows | open `http://SERVER/lab-ca.crt`, compare the fingerprint, then as administrator: `certutil -addstore Root lab-ca.crt` |
+| macOS, phone | open `http://SERVER/lab-ca.crt`, compare the fingerprint, install it as a certificate authority in the settings |
+
+The fingerprint to compare is on *Add client* and from `./lab-ca.sh fingerprint` in `deploy/`. Trusting an authority means: whoever
+holds its private key can imitate any website to that device. The key stays in the server's `caddy-data` volume. Back that
+volume up: if it is lost, run the update line once on every client.
+
 ## Start page
 
 One page with every service in your lab, each with a live up or down light:
@@ -108,7 +124,7 @@ One page with every service in your lab, each with a live up or down light:
 ./install.sh --with home
 ```
 
-Open `http://SERVER:8091`. Services on your hosts appear by themselves after each host's first audit. It has **no login**, so
+Open `https://SERVER:8091`. Services on your hosts appear by themselves after each host's first audit. It has **no login**, so
 anyone on your network can see the list. For machines without an agent, set `LAB_HOME_SCAN=192.168.1.0/24` (your network) in
 `deploy/.env` and run `./install.sh` again. Adding, renaming and hiding: [svc/homepage/README.md](../svc/homepage/README.md).
 
@@ -170,7 +186,10 @@ On a Linux client: `sudo systemctl disable --now labagent`, then delete `/opt/la
 | *an image did not build* | usually no internet or a full disk. Run `docker compose build` in `deploy/` to see it all |
 | *not healthy after 4 minutes* | `docker compose ps`, then `docker compose logs NAME`, in `deploy/` |
 | *the model server did not name a model* | check its address and key, or name one with `--model` |
-| the console does not open from another machine | `LAB_BIND` in `deploy/.env` must be the server's LAN address, and its firewall must allow 8090 |
-| a host never appears | on the host: `journalctl -u labagent -n 50`. It must reach the server on 8787, with the right time |
+| the console does not open from another machine | `LAB_BIND` in `deploy/.env` must be the server's LAN address, and its firewall must allow 443 |
+| the browser warns about the certificate | that device does not trust the lab yet: [Trust the certificate](#trust-the-certificate) |
+| *is not encrypted: agents connect over HTTPS only* | an installation from before HTTPS: run `./install.sh` again |
+| a client shows *refused: not on HTTPS* | run the update line from *Hosts > Add client* on it, once |
+| a host never appears | on the host: `journalctl -u labagent -n 50`. It must reach the server on 18787, with the right time |
 
 More: [deploy/README.md](../deploy/README.md#troubleshooting).

@@ -24,6 +24,7 @@
                                           same gate as a decision (approval.console, and the password step-up, always)
   GET  /api/v1/clients                    which client version each host runs, and the line that updates one (read bearer)
   GET  /install.sh                        the client installer (public, no secret; the pasted line pins its sha256)
+  GET  /trust.sh                          makes a device without the agent trust the lab's CA (public; its line pins the sha256)
   POST /api/v1/agent/enroll               signed with an install token, once: the host's config, its secret sealed
   POST /api/v1/agent/client               HMAC-signed by the agent: the client files it updates itself with (client.py)
   GET  /healthz
@@ -34,7 +35,7 @@ the action's digest, and the host's agent refuses anything else.
 import hmac, json, os, re, ssl, subprocess, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import crypto, metrics
+from . import client, crypto, metrics
 
 MAX_BODY = 8 * 1024 * 1024
 
@@ -74,6 +75,11 @@ class Handler(BaseHTTPRequestHandler):
             body = self.ctl.clients.install_script()
             if body is None:
                 return self._send(503, {"error": "no installer to serve here (see `lab-xdr install-command`)"})
+            return self._send(200, body.decode(), ctype="text/x-shellscript; charset=utf-8")
+        if path == "/trust.sh":
+            body = self.ctl.clients.trust_script()
+            if body is None:
+                return self._send(503, {"error": "HTTPS is off here, or Caddy has not made its certificate yet"})
             return self._send(200, body.decode(), ctype="text/x-shellscript; charset=utf-8")
         if path == "/api/v1/clients":
             ok = self._bearer_ok("read_token_env")
@@ -255,14 +261,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": f"bad alert payload: {str(e)[:100]}"})
         return self._send(202, {"relayed": count})
 
+    def agent_routes(self):
+        return {"/api/v1/agent/poll": self.ctl.agent_poll, "/api/v1/agent/report": self.ctl.agent_report,
+                "/api/v1/agent/result": self.ctl.agent_result, "/api/v1/agent/client": self.ctl.agent_client}
+
     def _post(self):
         path = self.path
         if path == "/api/v1/ops":
             return self._ops()
         if path == "/api/v1/alerts":
             return self._alerts()
-        routes = {"/api/v1/agent/poll": self.ctl.agent_poll, "/api/v1/agent/report": self.ctl.agent_report, "/api/v1/agent/result": self.ctl.agent_result,
-                  "/api/v1/agent/client": self.ctl.agent_client}
+        routes = self.agent_routes()
         fn = routes.get(path)
         enroll = path == "/api/v1/agent/enroll"
         if not fn and not enroll:
@@ -300,9 +309,43 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, res, secret, self.headers["X-Lab-Nonce"])
 
 
+class PlainHandler(Handler):
+    """The port agents used before HTTPS (`agents_listen`; compose publishes it on the LAN). While HTTPS is off it is the
+    same API. With HTTPS on it does one thing: a signed answer that tells an older agent to update and where to connect.
+    No report is read, no job, backup login, installer or read API goes out here."""
+
+    def _moved(self):
+        self.close_connection = True
+        self._send(426, {"error": "HTTPS only: use " + os.environ["LABXDR_HTTPS_URL"]})
+
+    def agent_routes(self):
+        if not client.https_only():
+            return super().agent_routes()
+        return {"/api/v1/agent/poll": self.ctl.agent_plain_poll, "/api/v1/agent/client": self.ctl.agent_client}
+
+    def do_GET(self):
+        if client.https_only() and self.path.split("?", 1)[0] != "/healthz":
+            return self._moved()
+        super().do_GET()
+
+    def _post(self):
+        if client.https_only() and self.path not in self.agent_routes():
+            return self._moved()
+        super()._post()
+
+
 class Server(ThreadingHTTPServer):
     request_queue_size = 128        # the stdlib default (5) resets connections when a fleet polls at once
     daemon_threads = True
+
+
+def make_plain_server(ctl):
+    """The second listener (`agents_listen`), or None."""
+    host, _, port = str(os.environ.get("LABXDR_AGENTS_LISTEN") or ctl.cfg.get("agents_listen") or "").rpartition(":")
+    if not port:
+        return None
+    PlainHandler.ctl = ctl
+    return Server(("" if host == "*" else host or "127.0.0.1", int(port)), PlainHandler)      # "*": inside a container
 
 
 def make_server(ctl):
@@ -329,11 +372,15 @@ def serve(ctl, stop=None, scheduler_thread=True, approvals_thread=True):
         ctl.reload_agents()
         ctl.backups.write_htpasswd()             # before serving: the backup server reads it at start (compose waits for healthy)
         srv = make_server(ctl)
+        plain = make_plain_server(ctl)
     except Exception:
         os.close(lock_fd)
         raise
     ctl.httpd = srv                       # tests read the bound port from here (listen "127.0.0.1:0")
+    ctl.httpd_plain = plain
     threading.Thread(target=srv.serve_forever, name="http", daemon=True).start()
+    if plain:
+        threading.Thread(target=plain.serve_forever, name="http-agents", daemon=True).start()
 
     def scheduler():
         period = float(ctl.cfg["cycle_minutes"]) * 60

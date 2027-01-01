@@ -271,6 +271,9 @@ for machine in (\"labxdr\", \"backup-server\", \"omniroute\", \"mcp\"):
 assert cfg[\"forgejo\"][\"environment\"][\"FORGEJO__server__ROOT_URL\"].startswith(\"https://192.168.1.10:\")
 assert cfg[\"t3code\"][\"environment\"][\"T3CODE_PUBLIC_URL\"].startswith(\"https://\")
 assert cfg[\"labxdr\"][\"environment\"][\"LAB_CONSOLE_URL\"].startswith(\"https://\")
+e = cfg[\"labxdr\"][\"environment\"]                                   # agents: through Caddy; the port on the LAN is the one that only redirects
+assert e[\"LAB_SCHEME\"] == \"https\" and e[\"LABXDR_HTTPS_URL\"] == \"https://192.168.1.10:18787\" and e[\"LABXDR_AGENTS_LISTEN\"].endswith(\":8788\"), e
+assert [int(p[\"target\"]) for p in cfg[\"labxdr\"][\"ports\"]] == [8788], cfg[\"labxdr\"][\"ports\"]
 assert cfg[\"labxdr\"][\"environment\"][\"LABXDR_PUBLIC_URL\"].startswith(\"http://\")    # agents: plain http, unchanged
 for n, s in cfg.items():
     vols = [v.get(\"source\") for v in s.get(\"volumes\") or []]
@@ -346,6 +349,8 @@ t "a server without Python: the set-up runs it in a container, as this user, wit
   printf "#!/bin/sh\nexit 1\n" > "$d/bin/python3"; printf "#!/bin/sh\n[ \"\$1\" = info ] || echo \"\$*\"\n" > "$d/bin/docker"; chmod 755 "$d"/bin/*
   got=$(PATH="$d/bin:$PATH" LAB_LLM_KEY=sekrit bash -c ". ./python.sh; python3 x.py \"$d/out/file\"") &&
   [[ $got == "run --rm -i "*"--user $(id -u):$(id -g) "*"-v $d/out:$d/out "*" python3 x.py $d/out/file" ]] && [[ $got != *sekrit* ]] && [[ $got != *docker.sock* ]]'
+t "install.sh: HTTPS for every address but loopback" bash -c '
+  grep -q "^if \[\[ \$bind != 127\.\* \]\]; then" ../install.sh && grep -q "put LAB_SCHEME https" ../install.sh && grep -q "LAB_PORT_XDR_TLS" ../install.sh'
 t "the guides name one release, and the agent prompt keeps to the installer" bash -c '
   [ "$(grep -ohE "download/v[0-9][^/]*/get.sh" ../README.md ../docs/INSTALL.md ../docs/AGENT-INSTALL.md | sort -u | wc -l)" = 1 ] &&
   grep -q "get.sh --yes --bind" ../docs/AGENT-INSTALL.md && ! grep -qE "sudo |--privileged|chmod 777" <(sed -n "/^\`\`\`text/,/^\`\`\`$/p" ../docs/AGENT-INSTALL.md)'
