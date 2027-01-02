@@ -309,6 +309,9 @@ class Sanitising(unittest.TestCase):
         self.assertNotIn("\n", s["disks"][0]["mount"]); self.assertIsNone(s["disks"][0]["size"]); self.assertIsNone(s["disks"][0]["free"])
         self.assertIsNone(s["gpus"][0]["temp"]); self.assertNotIn("<", s["gpus"][0]["name"])
         self.assertEqual(s["temps"], [])
+        # laptops have several zones of one name: each is a series of its own, or Prometheus drops all but one
+        s = Controller._stats({"temps": [{"sensor": n, "celsius": 40} for n in ("acpitz", "acpitz", "x86_pkg_temp", "acpitz", "acpitz-2")]})
+        self.assertEqual([t["sensor"] for t in s["temps"]], ["acpitz", "acpitz-2", "x86_pkg_temp", "acpitz-3", "acpitz-2-2"])
         caps = Controller._caps({"verbs": ["file.chmod", "rm -rf /", "x" * 99], "max_tier": 7})
         self.assertEqual(caps["verbs"], ["file.chmod"]); self.assertEqual(caps["max_tier"], 2)
 

@@ -516,6 +516,13 @@ class Controller:
         out["cpu"] = num(s.get("cpu"), 0, 1)
         out["disks"] = [{"mount": lab(d.get("mount")), "size": num(d.get("size"), 0), "free": num(d.get("free"), 0)} for d in (s.get("disks") or [])[:12] if isinstance(d, dict)]
         out["temps"] = [{"sensor": lab(t.get("sensor")), "celsius": num(t.get("celsius"), -50, 200)} for t in (s.get("temps") or [])[:16] if isinstance(t, dict)]
+        seen = set()
+        for t in out["temps"]:                          # several zones of one name (laptops): acpitz, acpitz-2, acpitz-3
+            base, n = t["sensor"], 1
+            while t["sensor"] in seen:
+                n += 1
+                t["sensor"] = f"{base}-{n}"
+            seen.add(t["sensor"])
         out["gpus"] = [{"index": lab(g.get("index")), "name": lab(g.get("name")), **{k: num(g.get(k), 0, 1e7) for k in ("temp", "util", "mem_used", "mem_total", "power", "fan")}}
                        for g in (s.get("gpus") or [])[:8] if isinstance(g, dict)]
         out["runtime"] = Controller._runtime_stats(s.get("runtime"), lab, num)
