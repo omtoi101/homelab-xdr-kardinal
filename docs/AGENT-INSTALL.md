@@ -18,16 +18,17 @@ Install Homelab XDR Kardinal on this machine for me.
    - whether I have an OpenAI-compatible model server for the AI part, and its URL. Default: no AI.
    Do not ask me for a password or an API key. If the model server needs a key, tell me to run the installer myself.
 4. In my home directory, download and read the script, then run it with my answers:
-     curl -fsSLo get.sh https://github.com/omtoi101/homelab-xdr-kardinal/releases/download/v0.1.0-beta.2/get.sh
+     curl -fsSLo get.sh https://github.com/omtoi101/homelab-xdr-kardinal/releases/download/v0.1.0-beta.3/get.sh
      bash get.sh --yes --bind ADDRESS --with cve,backup,alerts
    With AI, add ",ai" to the parts and: --llm URL
    It downloads ready-made images, makes every password and waits until everything is healthy.
 5. If it fails, show me its message and look it up under "When something fails" in INSTALL.md. Change deploy/.env only
    for what the message names (for example a port in use). Never delete a volume, a container or a file you did not make.
 6. Check: `docker compose ps` in homelab-xdr-kardinal/deploy shows every service running, and
-   `curl -fsSLk http://ADDRESS:8090/healthz` answers.
-7. Tell me the addresses, the line the installer printed for trusting the certificate, and that `./install.sh --passwords` shows my logins. Do not run that yourself, and do not open,
-   print or copy deploy/.env or deploy/secrets/: they hold my passwords.
+   `curl -fsSLk https://ADDRESS:8090/healthz` answers.
+7. Tell me the addresses, the line the installer printed for trusting the certificate, and that `./install.sh --passwords`
+   shows my logins. Do not run that yourself, and do not open, print or copy deploy/.env or deploy/secrets/: they hold my
+   passwords.
    Then tell me the next step: Hosts > Add client in the console.
 ```
 

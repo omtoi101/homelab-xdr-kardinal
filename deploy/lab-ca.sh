@@ -20,7 +20,14 @@ cmd=${1:-}
 NAME=${LAB_CA_NAME:-lab-caddy-root}
 die() { echo "lab-ca: $*" >&2; exit 1; }
 [[ $NAME =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || die "LAB_CA_NAME: lowercase letters, digits and dashes only"
-fp() { openssl x509 -noout -fingerprint -sha256 -in "$1" | cut -d= -f2; }
+# one FILE OUT: FILE's first certificate alone, written again from its bytes. What is checked is exactly what gets trusted:
+# a trust store reads every certificate in a file, so a second one behind the right one must never come along.
+one() {
+  { echo "-----BEGIN CERTIFICATE-----"; der "$1" | base64 -w 64; echo "-----END CERTIFICATE-----"; } > "$2"
+  [ "$(der "$2" | head -c 1 | od -An -tx1 | tr -d ' ')" = 30 ]
+}
+der() { tr -d '\r' < "$1" | sed -n '/^-----BEGIN CERTIFICATE-----$/,/^-----END CERTIFICATE-----$/p' | sed '1d;/^-----END/,$d' | base64 -d 2>/dev/null; }
+fp() { der "$1" | sha256sum | cut -c1-64 | tr 'a-f' 'A-F' | sed 's/../&:/g;s/:$//'; }      # as openssl prints it; not every system has openssl
 norm() { tr -d ': ' <<<"${1^^}"; }
 
 root() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi; }
@@ -59,6 +66,7 @@ case "$cmd" in
     tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
     docker compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > "$tmp" 2>/dev/null \
       || die "caddy is not running, or has not made its CA yet (profile https)"
+    [ -s "$tmp" ] || die "caddy has not made its CA yet"
     if [ "$cmd" = fingerprint ]; then fp "$tmp"; else out=${2:-./lab-ca.crt}; cp "$tmp" "$out"; chmod 644 "$out"; echo "wrote $out ($(fp "$out"))"; fi
     ;;
   install)
@@ -66,12 +74,16 @@ case "$cmd" in
     [ -n "$url" ] && [ -n "$want" ] || die "usage: $0 install URL SHA256-FINGERPRINT (the server's ./lab-ca.sh fingerprint)"
     tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
     curl -fsS --max-time 10 -o "$tmp" "$url" || die "could not fetch $url"
-    got=$(fp "$tmp") || die "$url is not a certificate"
+    raw=$tmp; tmp=$(mktemp); trap 'rm -f "$raw" "$tmp"' EXIT
+    one "$raw" "$tmp" || die "$url is not a certificate"
+    got=$(fp "$tmp")
     [ "$(norm "$got")" = "$(norm "$want")" ] || die "fingerprint mismatch: got $got. Not installed."
     trust_system "$tmp"; trust_browsers "$tmp"
     ;;
-  trust) fp "${2:?trust FILE}" >/dev/null || die "$2 is not a certificate"; trust_system "$2" ;;
-  browsers) fp "${2:?browsers FILE}" >/dev/null || die "$2 is not a certificate"; trust_browsers "$2" ;;
+  trust|browsers)
+    tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
+    one "${2:?$cmd FILE}" "$tmp" || die "$2 is not a certificate"
+    if [ "$cmd" = trust ]; then trust_system "$tmp"; else trust_browsers "$tmp"; fi ;;
   uninstall)
     for f in "/etc/ca-certificates/trust-source/anchors/$NAME.crt" "/etc/pki/ca-trust/source/anchors/$NAME.crt" "/etc/pki/trust/anchors/$NAME.crt" "/usr/local/share/ca-certificates/$NAME.crt"; do
       if [ -e "$f" ]; then root rm -f "$f"; fi

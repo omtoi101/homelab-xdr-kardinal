@@ -59,6 +59,54 @@ cleanup() { [ -n "$KEEPALIVE" ] && kill "$KEEPALIVE" 2>/dev/null; rm -rf "$WORK"
 trap cleanup EXIT
 trap 'echo; echo "[lab-audit] interrupted"; exit 130' INT TERM
 
+# A minimal system (Debian's perl-base, Fedora's perl) has no JSON::PP or Digest::MD5. Nothing is installed: small stand-ins
+# with the few calls used below are written to $WORK, so the report and its finding ids are the same everywhere.
+if ! perl -MJSON::PP -e 1 2>/dev/null; then
+  mkdir -p "$WORK/perl/JSON"; export PERL5LIB="$WORK/perl${PERL5LIB:+:$PERL5LIB}"
+  cat > "$WORK/perl/JSON/PP.pm" <<'PERL'
+package JSON::PP; use strict;
+sub import { no strict 'refs'; *{caller().'::decode_json'} = \&decode_json }
+sub new { bless {}, shift } sub canonical { $_[0] } sub pretty { $_[0] } sub relaxed { $_[0]{relaxed} = 1; $_[0] }
+my %esc = ("\n"=>'\n', "\r"=>'\r', "\t"=>'\t', "\f"=>'\f', "\b"=>'\b', '"'=>'\"', '\\'=>'\\\\');
+sub str { my $s = shift; $s =~ s/(["\\\x00-\x1f\x7f])/$esc{$1} || sprintf('\u%04x', ord $1)/ge; "\"$s\"" }
+sub num { my $v = shift; no warnings; length((my $d = '') & $v) && 0 + $v eq $v && $v * 0 == 0 }
+sub enc { my ($v, $in) = @_; my $n = "$in   ";
+  return 'null' unless defined $v;
+  if (ref $v eq 'HASH') { return %$v ? "{\n".join(",\n", map { $n.str($_).' : '.enc($v->{$_}, $n) } sort keys %$v)."\n$in}" : '{}' }
+  if (ref $v eq 'ARRAY') { return @$v ? "[\n".join(",\n", map { $n.enc($_, $n) } @$v)."\n$in]" : '[]' }
+  num($v) ? "$v" : str($v) }
+sub encode { enc($_[1], '')."\n" }
+sub bad { die "$_[0], at character offset ".(pos() // 0)."\n" }
+sub ws { my $r = shift; 1 while /\G\s+/gc || ($r && /\G#[^\n]*/gc) }
+sub val { my ($r, $deep) = @_; bad('nested too deeply') if $deep > 500; ws($r);
+  if (/\G\{/gc) { my %h;
+    while (1) { ws($r); last if (!%h || $r) && /\G\}/gc; /\G(?=")/gc or bad('expected a name in quotes or }'); my $k = val($r, $deep + 1);
+      ws($r); /\G:/gc or bad("':' expected"); $h{$k} = val($r, $deep + 1); ws($r); next if /\G,/gc; /\G\}/gc or bad(', or } expected'); last }
+    return \%h }
+  if (/\G\[/gc) { my @a;
+    while (1) { ws($r); last if (!@a || $r) && /\G\]/gc; push @a, val($r, $deep + 1); ws($r); next if /\G,/gc; /\G\]/gc or bad(', or ] expected'); last }
+    return \@a }
+  if (/\G"((?:[^"\\\x00-\x1f]|\\(?:["\\\/bfnrt]|u[0-9a-fA-F]{4}))*)"/gc) { my $s = $1; my %u = (b=>"\b", f=>"\f", n=>"\n", r=>"\r", t=>"\t");
+    $s =~ s/\\(?:u(....)|(.))/defined $1 ? chr hex $1 : $u{$2} \/\/ $2/ge; return $s }
+  return $1 + 0 if /\G(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][-+]?\d+)?)/gc;
+  return 1 if /\Gtrue/gc; return 0 if /\Gfalse/gc; return undef if /\Gnull/gc;
+  bad('malformed JSON') }
+sub decode { my ($o, $t) = @_; local $_ = $t // ''; pos() = 0; my $v = val($o->{relaxed}, 0); ws($o->{relaxed}); bad('garbage after the JSON') if pos() < length; $v }
+sub decode_json { JSON::PP->new->decode($_[0]) }
+1;
+PERL
+fi
+if ! perl -MDigest::MD5 -e 1 2>/dev/null; then
+  mkdir -p "$WORK/perl/Digest"; case ":${PERL5LIB:-}:" in *":$WORK/perl:"*) ;; *) export PERL5LIB="$WORK/perl${PERL5LIB:+:$PERL5LIB}";; esac
+  cat > "$WORK/perl/Digest/MD5.pm" <<'PERL'
+package Digest::MD5; use strict;
+sub import { no strict 'refs'; *{caller().'::md5_hex'} = \&md5_hex }
+sub md5_hex { my $f = "$ENV{LAB_AUDIT_WORK}/md5"; open(my $o, '>', $f) or die "md5: $!"; print $o $_[0]; close $o; my $h = `md5sum < '$f'`; $h =~ /^([0-9a-f]{32})/ or die "md5sum failed"; $1 }
+1;
+PERL
+  export LAB_AUDIT_WORK="$WORK"
+fi
+
 # ============================================================================================================
 # helper programs (perl, core modules only) written to $WORK
 # ============================================================================================================

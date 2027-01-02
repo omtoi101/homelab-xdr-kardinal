@@ -20,7 +20,7 @@ Install Docker with [its own instructions](https://docs.docker.com/engine/instal
 ## Install
 
 ```bash
-curl -fsSL https://github.com/omtoi101/homelab-xdr-kardinal/releases/download/v0.1.0-beta.2/get.sh | bash
+curl -fsSL https://github.com/omtoi101/homelab-xdr-kardinal/releases/download/v0.1.0-beta.3/get.sh | bash
 ```
 
 `get.sh` downloads the release, checks its SHA-256 and unpacks it into `./homelab-xdr-kardinal` (`LAB_DIR` picks another
@@ -154,7 +154,7 @@ docker compose pull && docker compose up -d
 ```
 
 That fetches the newest beta of the lab's images, and newer builds of any third-party image whose tag moves (OmniRoute, unless you
-set `OMNIROUTE_TAG`). To stay on one release, set `LAB_IMAGE_TAG`, for example to `v0.1.0-beta.2`, in `deploy/.env`.
+set `OMNIROUTE_TAG`). To stay on one release, set `LAB_IMAGE_TAG`, for example to `v0.1.0-beta.3`, in `deploy/.env`.
 
 The compose file and the configuration come with the download, not the images. When a release's notes say they changed, run
 that release's `get.sh` line again from the same place. It keeps your settings, passwords and data; a file in

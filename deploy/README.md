@@ -215,7 +215,7 @@ controller, approve with `docker compose exec labxdr lab-xdr approve ID --code C
 
 | You want to | Run / open |
 |---|---|
-| see the whole lab, decide what waits | the console, `http://LAB_BIND:8090` or the name you gave it (user admin, `secrets/admin_password`) |
+| see the whole lab, decide what waits | the console, `https://LAB_BIND:8090` or the name you gave it (user admin, `secrets/admin_password`) |
 | change a setting, restart a service, read its logs | the console too (profile `admin`) |
 | see every service's health over time | Grafana, dashboard *Lab stack* (with the admin profile) |
 | require a token on the dashboard | set `LAB_DASHBOARD_TOKEN` in `.env`, run `./gen-secrets.sh` (it writes the token Prometheus scrapes with), then `docker compose up -d --force-recreate dashboard prometheus` |
@@ -308,7 +308,7 @@ layout with `python3 migrate-env.py` (in `deploy/`; `--dry-run` first): every va
 | `LABXDR_ALERTS_TOKEN` | *(gen-secrets)* | Alertmanager's bearer for labxdr's alert relay (`secrets/labxdr_alerts`) |
 | `LAB_BACKUP_DIR`, `LAB_BACKUP_CIFS_*` | the `backup-data` volume | where the backup server keeps the repositories (see *Backups*) |
 | `LAB_IMAGE_TAG`, `LAB_CVE_IMAGE_TAG` | `beta` | tag of the lab's images: `beta` is the newest beta, `v0.1.0-beta.1` stays on that release. The second is only for cve-intel |
-| `LAB_IMAGE_REGISTRY` | `ghcr.io/omtoi101/homelab-xdr-kardinal` | where they come from. `localhost/lab` (set by `install.sh --build`): built here |
+| `LAB_IMAGE_REGISTRY` | `ghcr.io/omtoi101/kardinal` | where they come from. `localhost/lab` (set by `install.sh --build`): built here |
 | `LAB_PORT_*` | see below | host ports |
 
 Do not put a comment on the same line as a value in `.env`. Compose reads `LAB_PORT_XDR=   # 8787` as the value

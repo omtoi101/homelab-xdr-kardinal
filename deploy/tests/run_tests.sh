@@ -223,7 +223,8 @@ t "Prometheus: admin found by DNS (no phantom target), stack rules and dashboard
   grep -q "../svc/admin/telemetry/dashboards:/var/lib/grafana/dashboards/stack:ro" '"$c"' &&
   grep -q "path: /var/lib/grafana/dashboards}" ../svc/xdr/telemetry/grafana/provisioning/dashboards/lab.yml'
 
-if command -v shellcheck >/dev/null; then t "shellcheck" shellcheck -S warning gen-secrets.sh smoke.sh ingest.sh lab-ca.sh tests/run_tests.sh
+t "lab-ca.sh: trusts only the certificate that was checked, without openssl (tests/test_lab_ca.sh)" bash tests/test_lab_ca.sh
+if command -v shellcheck >/dev/null; then t "shellcheck" shellcheck -S warning gen-secrets.sh smoke.sh ingest.sh lab-ca.sh tests/run_tests.sh tests/test_lab_ca.sh
 else echo "skip shellcheck (not installed)"; fi
 
 # --- the compose file itself (needs the docker compose plugin; no daemon or images are required for `config`)
@@ -355,7 +356,7 @@ t "the guides name one release, and the agent prompt keeps to the installer" bas
   [ "$(grep -ohE "download/v[0-9][^/]*/get.sh" ../README.md ../docs/INSTALL.md ../docs/AGENT-INSTALL.md | sort -u | wc -l)" = 1 ] &&
   grep -q "get.sh --yes --bind" ../docs/AGENT-INSTALL.md && ! grep -qE "sudo |--privileged|chmod 777" <(sed -n "/^\`\`\`text/,/^\`\`\`$/p" ../docs/AGENT-INSTALL.md)'
 t "the lab's images come from one registry setting; T3 Code (it holds Claude Code) is never published or pulled" bash -c '
-  [ "$(grep -cE "image: \\$\{LAB_IMAGE_REGISTRY:-ghcr\.io/omtoi101/homelab-xdr-kardinal\}/" docker-compose.yml)" = 9 ] &&
+  [ "$(grep -cE "image: \\$\{LAB_IMAGE_REGISTRY:-ghcr\.io/omtoi101/kardinal\}/" docker-compose.yml)" = 9 ] &&
   grep -A1 "image: lab-t3code:" docker-compose.yml | grep -q "pull_policy: never" && ! sed -n "/^images=/,/\"$/p" ../scripts/release.sh | grep t3code'
 
 rm -f /tmp/deploy-test.$$

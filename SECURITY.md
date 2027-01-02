@@ -10,8 +10,8 @@
 - **Your model.** With AI on, findings, redacted, go to the model server you name. Claude is used only with your API key, and
   home paths and addresses are masked first. A model can only propose from a fixed list; it cannot approve or run anything.
 
-Keep the stack on a LAN or VPN. The web pages and the agents' connection are plain HTTP unless you turn on
-[HTTPS](deploy/README.md#https); agents use HTTPS only, and their requests are signed as well. The full model is in
+Keep the stack on a LAN or VPN. Everything that leaves the server uses [HTTPS](deploy/README.md#https), which the installer turns on
+for every address but `127.0.0.1`. Agents accept nothing else, and sign their requests as well. The full model is in
 [deploy/README.md](deploy/README.md#security-model).
 
 ## Reporting a problem

@@ -1,7 +1,7 @@
 # Start page
 
 One page with every service in your lab and whether it is up. It fills itself. Opt-in: `./install.sh --with home`, or add
-`home` to `COMPOSE_PROFILES` in `deploy/.env`, then open `http://LAB_BIND:8091`.
+`home` to `COMPOSE_PROFILES` in `deploy/.env`, then open `https://LAB_BIND:8091`.
 
 **It has no login.** Anyone who can open the port sees service names, addresses, up/down states and, unless you switch it off, the
 hosts' load. Nothing on it can change anything, and findings never appear on it.

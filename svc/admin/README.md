@@ -2,7 +2,7 @@
 
 The lab's one web UI and its control plane: review and decide everything here. Discord is for on-the-go: concise
 notifications, audit digests and urgent requests, each linking back here. It runs in the
-[`deploy/`](../../deploy/README.md) stack (profile `admin`, on by default) on `http://LAB_BIND:8090`, behind a login page
+[`deploy/`](../../deploy/README.md) stack (profile `admin`, on by default) on `https://LAB_BIND:8090`, behind a login page
 (user `admin` + password, an optional read-only `viewer`, or the access token for scripts). It is dark by default,
 whatever the device prefers; the *Light* button beside *Sign out* switches it, remembered per browser.
 
@@ -109,14 +109,14 @@ target that stays down.
 grep ^LAB_ADMIN_TOKEN= deploy/.env
 ```
 
-Open the console (`https://lab.home.lan`, or `http://LAB_BIND:8090`) and paste the token. The name you give is only for the audit log. `gen-secrets.sh`
+Open the console (`https://lab.home.lan`, or `https://LAB_BIND:8090`) and paste the token. The name you give is only for the audit log. `gen-secrets.sh`
 creates the token. For read-only access (monitoring, settings, history, the audit log; no change of any kind), set
 `LAB_ADMIN_VIEW_TOKEN` too, then run `docker compose up -d admin`.
 
 Scripts can skip the cookie and send `Authorization: Bearer TOKEN`:
 
 ```bash
-curl -s -H "Authorization: Bearer $LAB_ADMIN_TOKEN" http://LAB_BIND:8090/api/overview   # or https://lab.home.lan, once the host trusts its CA
+curl -s -H "Authorization: Bearer $LAB_ADMIN_TOKEN" https://LAB_BIND:8090/api/overview   # or https://lab.home.lan, once the host trusts its CA
 ```
 
 ## What it may do, and what it may not
