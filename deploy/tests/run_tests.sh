@@ -223,7 +223,8 @@ t "Prometheus: admin found by DNS (no phantom target), stack rules and dashboard
   grep -q "../svc/admin/telemetry/dashboards:/var/lib/grafana/dashboards/stack:ro" '"$c"' &&
   grep -q "path: /var/lib/grafana/dashboards}" ../svc/xdr/telemetry/grafana/provisioning/dashboards/lab.yml'
 
-if command -v shellcheck >/dev/null; then t "shellcheck" shellcheck -S warning gen-secrets.sh smoke.sh ingest.sh lab-ca.sh tests/run_tests.sh
+t "lab-ca.sh: trusts only the certificate that was checked, without openssl (tests/test_lab_ca.sh)" bash tests/test_lab_ca.sh
+if command -v shellcheck >/dev/null; then t "shellcheck" shellcheck -S warning gen-secrets.sh smoke.sh ingest.sh lab-ca.sh tests/run_tests.sh tests/test_lab_ca.sh
 else echo "skip shellcheck (not installed)"; fi
 
 # --- the compose file itself (needs the docker compose plugin; no daemon or images are required for `config`)
