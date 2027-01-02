@@ -183,7 +183,7 @@ mkdir -p secrets && sudo grep ^LABXDR_METRICS_TOKEN= /etc/labxdr/labxdr.env | cu
 docker compose up -d
 ```
 
-Grafana runs on `http://LAB_BIND:3000` and opens on **Lab activity**. To get alerts in Discord, put a webhook URL in
+Grafana runs on `https://LAB_BIND:3000` and opens on **Lab activity**. To get alerts in Discord, put a webhook URL in
 `secrets/discord_webhook`.
 
 **B. An existing Prometheus/Grafana** :
@@ -224,7 +224,7 @@ When the process ends, the detection clears after three clean polls (`cleared: .
 
 ## 8. Day to day
 
-- **One page for everything:** the lab console (`http://LAB_BIND:8090` in the compose stack), or
+- **One page for everything:** the lab console (`https://LAB_BIND:8090` in the compose stack), or
   [`svc/dashboard`](../svc/dashboard/README.md), its read-only part, on its own. It shows service health, every host's findings, the
   actions waiting for you with their next step, cve-intel's watchlist, the event feed and the activity log. Approve in
   the console, in chat (urgent ones) or with `lab-xdr approve`.

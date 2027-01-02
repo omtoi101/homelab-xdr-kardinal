@@ -22,7 +22,7 @@ registry=${REGISTRY:-ghcr.io/omtoi101/kardinal}
 
 # What an installation needs besides the images: the installer, the compose stack and every file it mounts, the source of
 # the one image built on the server (t3code), the Windows client, the guides. deploy/tests checks it against the compose file.
-bundle_files=(install.sh LICENSE README.md SECURITY.md docs deploy
+bundle_files=(install.sh LICENSE README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md docs deploy
   svc/gateway svc/t3code svc/hermes-omni svc/forgejo
   svc/xdr/telemetry svc/xdr/agent svc/xdr/deploy svc/xdr/audit/lab-audit.ps1
   svc/admin/telemetry svc/admin/deploy svc/cve-intel/config svc/cve-intel/deploy

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A security hole
+    url: https://github.com/omtoi101/homelab-xdr-kardinal/security/advisories/new
+    about: Please report it privately, not in an issue.
+  - name: Something fails during the installation
+    url: https://github.com/omtoi101/homelab-xdr-kardinal/blob/main/docs/INSTALL.md#when-something-fails
+    about: The usual causes and what to do.

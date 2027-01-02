@@ -1,0 +1,25 @@
+name: Something does not work
+description: An error, a wrong result or a page that misbehaves
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Please leave out passwords, tokens, `deploy/.env` and raw audit reports. A security hole? Report it privately under **Security > Report a vulnerability**."
+  - type: textarea
+    id: what
+    attributes: {label: What happened, and what did you expect?}
+    validations: {required: true}
+  - type: textarea
+    id: how
+    attributes: {label: How can someone else see it?, description: The steps or the command, and the message you got}
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes: {label: Version, placeholder: v0.1.0-beta.3}
+    validations: {required: true}
+  - type: input
+    id: system
+    attributes: {label: System, description: The server's (or the host's) Linux, its processor and the Docker version, placeholder: "Debian 13, x86-64, Docker 29"}
+  - type: textarea
+    id: logs
+    attributes: {label: Logs, description: "In deploy/: `docker compose ps` and `docker compose logs NAME --tail 50`. On a host: `journalctl -u labagent -n 50`", render: text}

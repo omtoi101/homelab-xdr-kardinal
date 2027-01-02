@@ -215,7 +215,7 @@ controller, approve with `docker compose exec labxdr lab-xdr approve ID --code C
 
 | You want to | Run / open |
 |---|---|
-| see the whole lab, decide what waits | the console, `http://LAB_BIND:8090` or the name you gave it (user admin, `secrets/admin_password`) |
+| see the whole lab, decide what waits | the console, `https://LAB_BIND:8090` or the name you gave it (user admin, `secrets/admin_password`) |
 | change a setting, restart a service, read its logs | the console too (profile `admin`) |
 | see every service's health over time | Grafana, dashboard *Lab stack* (with the admin profile) |
 | require a token on the dashboard | set `LAB_DASHBOARD_TOKEN` in `.env`, run `./gen-secrets.sh` (it writes the token Prometheus scrapes with), then `docker compose up -d --force-recreate dashboard prometheus` |
