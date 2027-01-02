@@ -191,3 +191,6 @@ jobs:
           # the Windows process view must see processes and services (selftest fails otherwise)
           python -c "import json,subprocess,sys; out=subprocess.run([sys.executable,r'svc\xdr\agent\labagent.py','--config',r'$d\agent.json','stats'],capture_output=True,text=True).stdout; r=json.loads(out)['runtime']; assert r['procs']>10 and r['services'], r; print('windows runtime:', r['procs'], 'procs', len(r['services']), 'services')"
           if ($LASTEXITCODE) { exit 1 }
+      - name: the "Add client" line for real (PowerShell 5.1 and 7; installs, polls, audits, updates, removes)
+        env: {LABXDR_INSTALL_TEST: "1", PYTHONIOENCODING: utf-8}
+        run: python svc\xdr\tests\windows_install_test.py

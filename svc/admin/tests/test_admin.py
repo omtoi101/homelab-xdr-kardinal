@@ -811,7 +811,7 @@ class Decisions(unittest.TestCase):
         self.assertEqual(ask({"host": "lap", "password": self.PW}, cookie=vsid, csrf=vcsrf)[0], 403)
         self.assertEqual(L.up.ops, [], "nothing reached labxdr")
         code, d, _ = ask({"host": " Lap ", "password": self.PW})
-        self.assertEqual((code, d["host"]), (200, "lap")); self.assertIn("--token", d["command"])
+        self.assertEqual((code, d["host"]), (200, "lap")); self.assertIn("--token", d["command"]); self.assertIn("-Token", d["windows_command"])
         self.assertEqual((L.up.ops[-1]["op"], L.up.ops[-1]["stepped_up"]), ("enroll_token", True)); self.assertNotIn("password", L.up.ops[-1])
         log = L.ctl.store.audit_tail(30)
         self.assertEqual([e["ok"] for e in reversed(log) if e.get("action") == "xdr.enroll"], [False, False, True])

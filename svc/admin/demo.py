@@ -263,7 +263,7 @@ def lab():
         "/api/v1/resources": lambda q: resources(), "/api/v1/backups": lambda q: backups(), "/card/api/v1/tasks": lambda q: tasks(),
         "/api/v1/review": lambda q: {"console_decisions": True, "password_from_tier": 0, "actions": ACTIONS},
         "/api/v1/findings": {h: [{"id": f"{h}{i}", "severity": s, "area": a, "text": t, "fix": f} for i, (s, a, t, f) in enumerate(fs)] for h, fs in FINDINGS.items()},
-        "/api/v1/clients": {"version": "c" * 64, "https": True, "update_command": "bash -c '…'", "trust_command": "bash -c '…'", "ca_fingerprint": ":".join(["AB", "CD"] * 16),
+        "/api/v1/clients": {"version": "c" * 64, "https": True, "update_command": "bash -c '…'", "windows_update_command": "& { … }", "trust_command": "bash -c '…'", "ca_fingerprint": ":".join(["AB", "CD"] * 16),
                             "hosts": [{"host": h, "state": "current", "auto": True, "tls": True} for h in HOSTS]},
         "/cve/api/overview": {"counts": {"total": 48211, "watched": 6, "kev": 3, "tiers": {"P0": 1, "P1": 3, "P2": 2}}, "latest": CVES}, "/cve/api/health": health, "/cve/api/sources": sources,
         "/cve/api/vulnerabilities": cves, "/t3/status": {"version": "", "instances": [], "omniroute": {}, "default": {}}}

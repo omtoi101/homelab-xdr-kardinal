@@ -105,6 +105,20 @@ await test("keyboard only: skip link, open a row, approve; errors and results ar
   await page.close();
 });
 
+await test("Add client: one token, a line for Linux and one for Windows; switching keeps what is typed", async () => {
+  const page = await signIn(); await open(page, "addclient");
+  const host = page.getByLabel("Host name"), os = page.getByLabel("The host's system"), line = page.locator("#cl_line");
+  await host.fill("desktop"); await os.selectOption("windows"); await page.getByLabel("Your password").fill(password); await page.keyboard.press("Enter");
+  await line.getByText("-Token 'SECRET-TOKEN'").waitFor();
+  assert.match(await line.innerText(), /Run this on desktop: PowerShell as administrator[\s\S]*Terminal \(Admin\)/i);
+  assert.equal(await line.getByRole("button", { name: "copy" }).getAttribute("data-t"), "& { x -Token 'SECRET-TOKEN' }");
+  assert.deepEqual(await check(page, "addclient with a line"), []);
+  await host.fill("laptop3"); await os.selectOption("linux");
+  await line.getByText("--token SECRET-TOKEN").waitFor(); assert.ok(!(await line.innerText()).includes("PowerShell"));
+  assert.equal(await host.inputValue(), "laptop3"); assert.match(await page.locator("#say").textContent(), /line for Linux/);
+  await page.close();
+});
+
 await test("the 20 s refresh keeps the keyboard's place; a new page starts at its heading", async () => {
   const page = await signIn(); await open(page, "hosts");
   assert.equal(await page.evaluate(() => document.activeElement.id), "title");

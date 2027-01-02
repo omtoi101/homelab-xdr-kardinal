@@ -65,8 +65,8 @@ warns until it [trusts the lab's own certificate](docs/INSTALL.md#trust-the-cert
 
 Then:
 
-1. **Add your hosts.** *Hosts > Add client* in the console gives one line to paste on each Linux machine, the server
-   included. [Windows](docs/INSTALL.md#windows) has its own installer.
+1. **Add your hosts.** *Hosts > Add client* in the console gives one line to paste on each machine: Linux (the server
+   included) or Windows 10/11.
 2. **Connect Wazuh**: [docs/WAZUH.md](docs/WAZUH.md).
 
 [docs/INSTALL.md](docs/INSTALL.md) has the rest: requirements, building from source, every credential, AI set-up, updating,

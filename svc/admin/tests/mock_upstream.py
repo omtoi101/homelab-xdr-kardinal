@@ -135,7 +135,7 @@ class Upstream:
                 if p == "/api/v1/clients":                                      # labxdr's client versions
                     if self.headers.get("Authorization") != "Bearer " + up.read_token:
                         return self._send(401, {"error": "read bearer"})
-                    return self._send(200, {"version": "c" * 64, "update_command": "sudo bash -c 'y'", "https": True, "trust_command": "bash -c 'z'", "ca_fingerprint": "AB:" * 31 + "CD",
+                    return self._send(200, {"version": "c" * 64, "update_command": "sudo bash -c 'y'", "windows_update_command": "& { y }", "https": True, "trust_command": "bash -c 'z'", "ca_fingerprint": "AB:" * 31 + "CD",
                                             "hosts": [{"host": "gpu1", "state": "current", "auto": True, "tls": True}, {"host": "kali", "state": "plain", "auto": False, "tls": False}]})
                 if p == "/api/v1/backups":                                      # labxdr's per-host backup view
                     if self.headers.get("Authorization") != "Bearer " + up.read_token:
@@ -279,7 +279,7 @@ class Upstream:
                     if doc.get("op") == "enroll_token":
                         if not up.console_decisions or doc.get("stepped_up") is not True:
                             return self._send(403, {"error": "the console may not enroll hosts"})
-                        return self._send(200, {"ok": True, "host": doc["host"], "command": "sudo bash -c 'x --token SECRET-TOKEN'", "expires": 1900000000, "known": False})
+                        return self._send(200, {"ok": True, "host": doc["host"], "command": "sudo bash -c 'x --token SECRET-TOKEN'", "windows_command": "& { x -Token 'SECRET-TOKEN' }", "expires": 1900000000, "known": False})
                     if doc.get("op") == "audit" and doc.get("host") == "ghost":
                         return self._send(404, {"error": "unknown host 'ghost'"})
                     return self._send(202, {"queued": doc.get("op"), "host": doc.get("host"), "by": "admin:" + doc.get("by", "")})
