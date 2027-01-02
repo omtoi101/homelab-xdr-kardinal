@@ -43,6 +43,18 @@ python3 "$HERE/mocks/mock_llama.py" "$PORT" >/dev/null 2>&1 & MOCK=$!; sleep 1
 # ---- run (mocks first on PATH; auth log overridden)
 PATH="$HERE/mocks:$PATH" LAB_AUTH_LOG="$T/auth.log" bash "$AUDIT" --home "$H" --llama "mock=http://127.0.0.1:$PORT" --llama-log "$T/llama.log" -o "$T/out" >"$T/run.log" 2>&1
 MD=$(ls "$T"/out/*.md 2>/dev/null | head -1); JS=$(ls "$T"/out/*.json 2>/dev/null | head -1)
+# the same on a minimal system: Debian's perl-base and Fedora's perl come without JSON::PP (and Digest::MD5)
+mkdir -p "$T/noperl/JSON" "$T/noperl/Digest"; echo 'die "hidden by the test"' | tee "$T/noperl/JSON/PP.pm" > "$T/noperl/Digest/MD5.pm"; echo '{"ok": [1, 2]}' > "$H/fine.json"
+PERL5LIB="$T/noperl" PATH="$HERE/mocks:$PATH" LAB_AUTH_LOG="$T/auth.log" bash "$AUDIT" --home "$H" --llama "mock=http://127.0.0.1:$PORT" --llama-log "$T/llama.log" -o "$T/out-min" >"$T/run-min.log" 2>&1
+MINJS=$(ls "$T"/out-min/*.json 2>/dev/null | head -1)
+same_findings() { python3 -I - "$JS" "$MINJS" <<'P'
+import json, sys
+a, b = (json.load(open(f)) for f in sys.argv[1:3])
+ids = lambda d: {(f["id"], f["severity"], f["area"]) for f in d["findings"]}
+assert ids(a) and ids(a) == ids(b), ids(a) ^ ids(b)
+assert not any("fine.json" in f["text"] for f in b["findings"])
+P
+}
 
 # ---- fleet runner, unmodified, against a fake ssh/scp: two users on ONE host must not overwrite each other's reports
 FB="$T/fleetbin"; mkdir -p "$FB"
@@ -64,6 +76,7 @@ X
 chmod +x "$FB/ssh" "$FB/scp"
 printf 'labe2ea@127.0.0.9 homeserver\nlabe2eb@127.0.0.9 hermes\nlabe2ec@127.0.0.9 windows-desktop\n' > "$T/fleet-hosts.txt"
 PATH="$FB:$PATH" FLEET_OUT="$T/fleetout" bash "$HERE/../lab-audit-fleet.sh" "$T/fleet-hosts.txt" > "$T/fleet.log" 2>&1
+t "minimal perl (no JSON::PP, no Digest::MD5): the same findings with the same ids, and no good file called broken" same_findings
 t "fleet: two users on one host keep both reports" bash -c "[ \"\$(cat '$T'/fleetout/labe2ea-lab-audit-homeserver-20261126-1200.md)\" = labe2ea ] && [ \"\$(cat '$T'/fleetout/labe2eb-lab-audit-homeserver-20261126-1200.md)\" = labe2eb ]"
 t "fleet: windows role skipped, remote scratch removed" bash -c "grep -q 'windows): run lab-audit.ps1 there, skipping' '$T/fleet.log' && [ ! -e /tmp/.lab-audit-labe2ea ] && [ ! -e /tmp/.lab-audit-labe2eb ]"
 t "report and json written"                    test -s "$MD" -a -s "$JS"
