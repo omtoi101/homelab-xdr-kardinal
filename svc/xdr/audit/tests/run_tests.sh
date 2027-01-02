@@ -48,10 +48,14 @@ mkdir -p "$T/noperl/JSON" "$T/noperl/Digest"; echo 'die "hidden by the test"' | 
 PERL5LIB="$T/noperl" PATH="$HERE/mocks:$PATH" LAB_AUTH_LOG="$T/auth.log" bash "$AUDIT" --home "$H" --llama "mock=http://127.0.0.1:$PORT" --llama-log "$T/llama.log" -o "$T/out-min" >"$T/run-min.log" 2>&1
 MINJS=$(ls "$T"/out-min/*.json 2>/dev/null | head -1)
 same_findings() { python3 -I - "$JS" "$MINJS" <<'P'
-import json, sys
+import hashlib, json, sys
 a, b = (json.load(open(f)) for f in sys.argv[1:3])
-ids = lambda d: {(f["id"], f["severity"], f["area"]) for f in d["findings"]}
-assert ids(a) and ids(a) == ids(b), ids(a) ^ ids(b)
+for d in (a, b):        # each id is the MD5 of its own finding, whichever module made it
+    for f in d["findings"]:
+        assert f["id"] == hashlib.md5("|".join((d["host"], f["area"], f["text"])).encode()).hexdigest()[:12], f
+# two audits of one live machine: load and temperatures (their value is in the text) may differ, nothing else
+ids = lambda d: {(f["severity"], f["area"], f["text"]) for f in d["findings"] if f["area"] not in ("load", "thermal", "gpu")}
+assert ids(a) and ids(a) == ids(b), sorted(ids(a) ^ ids(b))
 assert not any("fine.json" in f["text"] for f in b["findings"])
 P
 }
@@ -76,7 +80,6 @@ X
 chmod +x "$FB/ssh" "$FB/scp"
 printf 'labe2ea@127.0.0.9 homeserver\nlabe2eb@127.0.0.9 hermes\nlabe2ec@127.0.0.9 windows-desktop\n' > "$T/fleet-hosts.txt"
 PATH="$FB:$PATH" FLEET_OUT="$T/fleetout" bash "$HERE/../lab-audit-fleet.sh" "$T/fleet-hosts.txt" > "$T/fleet.log" 2>&1
-t "minimal perl (no JSON::PP, no Digest::MD5): the same findings with the same ids, and no good file called broken" same_findings
 t "fleet: two users on one host keep both reports" bash -c "[ \"\$(cat '$T'/fleetout/labe2ea-lab-audit-homeserver-20261126-1200.md)\" = labe2ea ] && [ \"\$(cat '$T'/fleetout/labe2eb-lab-audit-homeserver-20261126-1200.md)\" = labe2eb ]"
 t "fleet: windows role skipped, remote scratch removed" bash -c "grep -q 'windows): run lab-audit.ps1 there, skipping' '$T/fleet.log' && [ ! -e /tmp/.lab-audit-labe2ea ] && [ ! -e /tmp/.lab-audit-labe2eb ]"
 t "report and json written"                    test -s "$MD" -a -s "$JS"
@@ -127,5 +130,7 @@ if [ -n "$LANIP" ] && python3 -c "import socket,sys; s=socket.socket(); s.bind((
 else
   echo "skip llama api-key detection (no non-loopback address)"
 fi
+same_findings 2>"$T/diff" || tail -3 "$T/diff"
+t "minimal perl (no JSON::PP, no Digest::MD5): the same findings with the same ids, and no good file called broken" same_findings
 t "json: finding ids are stable 12-hex"        python3 -c "import json,re; d=json.load(open('$JS')); assert all(re.fullmatch(r'[0-9a-f]{12}',f['id']) for f in d['findings'])"
 echo; echo "$PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]
