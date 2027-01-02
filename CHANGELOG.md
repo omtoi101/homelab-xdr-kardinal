@@ -12,6 +12,11 @@ in the same place; it keeps your settings, passwords and data.
 - One line makes any other Linux device trust the certificate (*Hosts > Add client*).
 - The images are public on `ghcr.io/omtoi101/kardinal`, for x86-64 and ARM64. Nobody has run the ARM64 ones on real hardware yet.
 - **Try it without installing:** `python3 svc/admin/demo.py` opens the console on a made-up lab.
+- **Security, `lab-ca.sh install`:** it checked only the first certificate of the file it fetched, but trusted all of them, so
+  someone on your network could have slipped in one of their own. Now only the checked one is installed. Hosts with the agent were
+  never affected. If you used that command by hand, run `lab-ca.sh uninstall` and then the new *Add client* line.
+- Fixed: a minimal Debian or Fedora never delivered its audit (it lacks two Perl modules), and Fedora without `openssl` did not
+  trust the lab's certificate.
 - Fixed: a laptop with several temperature sensors of one name showed only one of them in Grafana.
 - Fixed: on a decision card the reason touched the list above it; commands in the AI's steps now look like commands.
 
