@@ -39,7 +39,7 @@ services:
   # ---- the single front door -------------------------------------------------------------------------------------
   dashboard:
     build: {context: ../svc/dashboard}
-    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/homelab-xdr-kardinal}/lab-dashboard:${LAB_IMAGE_TAG:-beta}
+    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/kardinal}/lab-dashboard:${LAB_IMAGE_TAG:-beta}
     restart: unless-stopped
     init: true                                         # signals reach python (not PID 1): stop/restart are immediate
     environment:
@@ -81,7 +81,7 @@ services:
   # ---- XDR controller --------------------------------------------------------------------------------------------
   labxdr:
     build: {context: .., dockerfile: svc/xdr/Dockerfile}
-    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/homelab-xdr-kardinal}/labxdr:${LAB_IMAGE_TAG:-beta}
+    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/kardinal}/labxdr:${LAB_IMAGE_TAG:-beta}
     restart: unless-stopped
     init: true                                         # SIGTERM reaches `lab-xdr serve`, which flushes state and exits
     stop_grace_period: 30s                             # room for a cycle in progress to finish
@@ -210,7 +210,7 @@ services:
 
   admin:
     build: {context: ../svc/admin}
-    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/homelab-xdr-kardinal}/lab-admin:${LAB_IMAGE_TAG:-beta}
+    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/kardinal}/lab-admin:${LAB_IMAGE_TAG:-beta}
     restart: unless-stopped
     profiles: [admin, full]
     init: true
@@ -286,7 +286,7 @@ services:
   # ---- optional: CVE intelligence platform (profile: cve) --------------------------------------------------------
   cve-intel:
     build: {context: ../svc/cve-intel, dockerfile: Dockerfile}
-    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/homelab-xdr-kardinal}/cve-intel:${LAB_CVE_IMAGE_TAG:-${LAB_IMAGE_TAG:-beta}}
+    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/kardinal}/cve-intel:${LAB_CVE_IMAGE_TAG:-${LAB_IMAGE_TAG:-beta}}
     restart: unless-stopped
     profiles: [cve, full]
     init: true
@@ -437,7 +437,7 @@ services:
   # web search/extract: public internet on ports 80/443 only (svc/hermes-omni/egress/squid.conf)
   hermes-omni-egress:
     build: {context: ../svc/hermes-omni/egress}
-    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/homelab-xdr-kardinal}/hermes-omni-egress:${LAB_IMAGE_TAG:-beta}
+    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/kardinal}/hermes-omni-egress:${LAB_IMAGE_TAG:-beta}
     restart: unless-stopped
     profiles: [hermes-omni]
     networks: [hermes-omni, default]
@@ -451,7 +451,7 @@ services:
 
   # the only LAN destination: OmniRoute (fixed target, one port). Same image as hermes-omni-egress.
   hermes-omni-relay:
-    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/homelab-xdr-kardinal}/hermes-omni-egress:${LAB_IMAGE_TAG:-beta}
+    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/kardinal}/hermes-omni-egress:${LAB_IMAGE_TAG:-beta}
     pull_policy: never
     restart: unless-stopped
     profiles: [hermes-omni]
@@ -472,7 +472,7 @@ services:
   # by the brain, budgeted). No Docker access, no labxdr ops, no decisions. svc/mcp/README.md.
   mcp:
     build: {context: ../svc/mcp}
-    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/homelab-xdr-kardinal}/lab-mcp:${LAB_IMAGE_TAG:-beta}
+    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/kardinal}/lab-mcp:${LAB_IMAGE_TAG:-beta}
     restart: unless-stopped
     profiles: [mcp, full]
     init: true
@@ -506,7 +506,7 @@ services:
   # through labxdr's notify-only relay. svc/cardinal/README.md.
   cardinal:
     build: {context: ../svc/cardinal}
-    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/homelab-xdr-kardinal}/lab-cardinal:${LAB_IMAGE_TAG:-beta}
+    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/kardinal}/lab-cardinal:${LAB_IMAGE_TAG:-beta}
     restart: unless-stopped
     profiles: [cardinal, full]
     init: true
@@ -687,7 +687,7 @@ services:
   # port sees names, addresses and up/down states. It holds one secret, labxdr's read token, and never hands it on.
   homepage:
     build: {context: ../svc/homepage}
-    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/homelab-xdr-kardinal}/lab-homepage:${LAB_IMAGE_TAG:-beta}
+    image: ${LAB_IMAGE_REGISTRY:-ghcr.io/omtoi101/kardinal}/lab-homepage:${LAB_IMAGE_TAG:-beta}
     restart: unless-stopped
     profiles: [home, full]
     init: true

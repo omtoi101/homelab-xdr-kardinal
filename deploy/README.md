@@ -308,7 +308,7 @@ layout with `python3 migrate-env.py` (in `deploy/`; `--dry-run` first): every va
 | `LABXDR_ALERTS_TOKEN` | *(gen-secrets)* | Alertmanager's bearer for labxdr's alert relay (`secrets/labxdr_alerts`) |
 | `LAB_BACKUP_DIR`, `LAB_BACKUP_CIFS_*` | the `backup-data` volume | where the backup server keeps the repositories (see *Backups*) |
 | `LAB_IMAGE_TAG`, `LAB_CVE_IMAGE_TAG` | `beta` | tag of the lab's images: `beta` is the newest beta, `v0.1.0-beta.1` stays on that release. The second is only for cve-intel |
-| `LAB_IMAGE_REGISTRY` | `ghcr.io/omtoi101/homelab-xdr-kardinal` | where they come from. `localhost/lab` (set by `install.sh --build`): built here |
+| `LAB_IMAGE_REGISTRY` | `ghcr.io/omtoi101/kardinal` | where they come from. `localhost/lab` (set by `install.sh --build`): built here |
 | `LAB_PORT_*` | see below | host ports |
 
 Do not put a comment on the same line as a value in `.env`. Compose reads `LAB_PORT_XDR=   # 8787` as the value
