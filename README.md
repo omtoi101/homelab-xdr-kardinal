@@ -43,7 +43,7 @@ All you need is a Linux server with [Docker](https://docs.docker.com/engine/inst
 may use it. No `sudo`, nothing to build:
 
 ```bash
-curl -fsSL https://github.com/omtoi101/homelab-xdr-kardinal/releases/download/v0.1.0-beta.3/get.sh | bash
+curl -fsSL https://github.com/omtoi101/homelab-xdr-kardinal/releases/download/v0.1.0-beta.4/get.sh | bash
 ```
 
 This downloads the [release](https://github.com/omtoi101/homelab-xdr-kardinal/releases), checks its SHA-256, unpacks it into
