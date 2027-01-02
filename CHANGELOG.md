@@ -2,6 +2,13 @@
 
 Betas: settings and data formats can still change. To update, see [INSTALL](docs/INSTALL.md#update).
 
+## Unreleased
+
+- **Add a Windows PC with one line**, like a Linux host: *Hosts > Add client*, choose *Windows*, paste it into PowerShell as
+  administrator. Python no longer has to be installed first. The same page has the line that updates a Windows client, and shows
+  whether it is up to date.
+- Fixed: running the Windows installer again left the old agent running until the next restart.
+
 ## v0.1.0-beta.3
 
 **Before you update from beta.2:** the images moved, so `docker compose pull` alone is not enough. Run this release's `get.sh` line

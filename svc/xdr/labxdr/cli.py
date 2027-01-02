@@ -2,7 +2,8 @@
 
   serve                     HTTP API for agents + scheduler + approval poller (the systemd service)
   cycle                     run one analysis cycle now (offline-safe; also processes queued commands)
-  install-command [HOST]    the line to paste on a client. With HOST: one use, valid 1 h, enrolls it under that name.
+  install-command [HOST]    the line to paste on a client (--windows: for a Windows PC). With HOST: one use, valid 1 h,
+                            enrolls it under that name.
                             Without: updates (or repairs) a host that is already enrolled
   enroll HOST [--controller URL] [--out FILE] [--rotate]   print a host's agent config, with its secret (keep it
                             secret). A known host keeps its secret; --rotate makes a new one, which cuts off its running
@@ -53,7 +54,7 @@ def main(argv=None):
     s = sp.add_parser("enroll"); s.add_argument("host"); s.add_argument("--controller"); s.add_argument("--out")
     s.add_argument("--home", action="append", default=[], help="home dir the agent audits (repeatable; default the agent user's)")
     s.add_argument("--rotate", action="store_true", help="a new secret for a host that already has one")
-    s = sp.add_parser("install-command"); s.add_argument("host", nargs="?")
+    s = sp.add_parser("install-command"); s.add_argument("host", nargs="?"); s.add_argument("--windows", action="store_true")
     sp.add_parser("trust-command", help="the line that makes a Linux device without the agent trust the lab's HTTPS")
     s = sp.add_parser("revoke"); s.add_argument("host")
     s = sp.add_parser("backup-env"); s.add_argument("host"); s.add_argument("--desktop", action="store_true")
@@ -119,14 +120,14 @@ def main(argv=None):
     if a.cmd == "install-command":
         try:
             if not a.host:
-                print(ctl.clients.command())
+                print(ctl.clients.windows_command() if a.windows else ctl.clients.command())
                 return 0
             d = ctl.clients.mint(a.host, getpass.getuser())
         except ValueError as e:
             print(f"lab-xdr: {e}", file=sys.stderr)
             return 2
-        print(d["command"])
-        print(f"^ run it on {d['host']} within {client.TOKEN_TTL // 60} minutes; it works once"
+        print(d["windows_command"] if a.windows else d["command"])
+        print(f"^ run it on {d['host']}{' in PowerShell as administrator' if a.windows else ''} within {client.TOKEN_TTL // 60} minutes; it works once"
               + (" (already enrolled: it keeps its key, backups and history)" if d["known"] else ""), file=sys.stderr)
         return 0
     if a.cmd == "trust-command":

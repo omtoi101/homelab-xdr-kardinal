@@ -1297,6 +1297,13 @@ class Unreachable(RuntimeError):
 
 def machine_id():
     """Tells two machines apart that were given the same host key; a hash, never the machine-id itself."""
+    if WINDOWS:
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as k:
+                return hashlib.sha256(b"lab-machine:" + winreg.QueryValueEx(k, "MachineGuid")[0].strip().encode()).hexdigest()[:16]
+        except OSError:
+            return None
     for p in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
         try:
             with open(p, encoding="ascii") as fh:

@@ -1,5 +1,6 @@
-# What a Linux client consists of: the ONE list used by install-agent.sh, install-agent-user.sh, the bundle labxdr serves
-# (labxdr/client.py: /install.sh and automatic updates) and the agent's updater. A new helper goes here and nowhere else.
+# What a client consists of: the ONE list used by install-agent.sh, install-agent-user.sh, the bundle labxdr serves
+# (labxdr/client.py: /install.sh, /install.ps1 and automatic updates) and the agent's updater. A new helper goes here and nowhere
+# else. Windows needs the .ps1 files and labagent.py; install-agent.ps1 puts them in place, so they are "-" here.
 # MODE  PATH IN THE REPO  PATH UNDER THE AGENT'S DIR (/opt/labagent), or "-": the installer needs it, the agent does not.
 # Keep parents before children. Every file must be text. The image copies these (svc/xdr/Dockerfile, .dockerignore).
 755 svc/xdr/agent/labagent.py                labagent.py
@@ -29,3 +30,5 @@
 644 svc/xdr/deploy/client-files.txt          -
 644 svc/xdr/deploy/labagent.service          -
 644 svc/xdr/deploy/policy.example.json       -
+644 svc/xdr/deploy/install-agent.ps1         -
+644 svc/xdr/audit/lab-audit.ps1              -

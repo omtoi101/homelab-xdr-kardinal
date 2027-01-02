@@ -2131,6 +2131,45 @@ class ClientInstallAndUpdate(unittest.TestCase):
         self.assertEqual(self.lab.get("/install.sh")[0], 503, "never an installer that points at 0.0.0.0")
         self.assertRaises(ValueError, self.ctl.clients.mint, "x", "test")
 
+    def check_windows_line(self, url):
+        """What a Windows PC is asked to paste: one PowerShell line that runs the served script only if it is the pinned one."""
+        code, script = self.lab.get("/install.ps1")
+        self.assertEqual(code, 200)
+        self.assertIn(f"$controller = '{url}'", script); self.assertFalse(re.findall(r"@[A-Z_]{4,}@", script))
+        cmd = self.ctl.clients.windows_command()
+        self.assertIn(hashlib.sha256(script.encode()).hexdigest(), cmd.lower()); self.assertIn(url + "/install.ps1", cmd)
+        self.assertNotIn("-Token", cmd); self.assertNotIn("\n", cmd)
+        self.assertTrue(script.isascii(), "PowerShell 5.1 reads curl's output in the console's code page")
+        self.assertEqual("\n".join(script.splitlines()) + "\n", script, "the line puts the lines together again before it hashes them")
+        self.assertFalse(re.findall(r"(?m)^\s*exit\b", script), "it runs inside the person's own window: exit would close it")
+        d = self.ctl.clients.mint("winbox", "test")
+        token = re.search(r"--token ([0-9a-f.]+\.winbox)'$", d["command"]).group(1)
+        self.assertIn(f"-Token '{token}' }}", d["windows_command"], "both lines carry the one token")
+        v = self.ctl.clients.view()
+        self.assertEqual((v["update_command"], v["windows_update_command"]), (self.ctl.clients.command(), cmd))
+        return script, cmd
+
+    def test_the_windows_line_pins_the_script_it_downloads(self):
+        _, cmd = self.check_windows_line(self.lab.url)
+        self.assertNotIn("-fsSLk", cmd, "without HTTPS there is no certificate to look past")
+        os.environ["LABXDR_PUBLIC_URL"] = "http://0.0.0.0:8787"
+        self.assertEqual(self.lab.get("/install.ps1")[0], 503)
+        self.assertRaises(ValueError, self.ctl.clients.windows_command)
+        self.assertIsNone(self.ctl.clients.view()["windows_update_command"])
+
+    def test_the_bundle_installs_windows_too_and_adds_nothing_to_linux(self):
+        files = {f["src"]: f for f in self.ctl.clients.bundle["files"]}
+        for src in ("svc/xdr/deploy/install-agent.ps1", "svc/xdr/audit/lab-audit.ps1"):
+            self.assertIsNone(files[src]["dest"], "a Linux client does not keep it")
+            self.assertTrue(files[src]["text"].isascii(), "PowerShell 5.1 reads a file without a BOM as ANSI")
+        self.assertIn("svc/xdr/agent/labagent.py", files)
+
+    def test_a_windows_host_shows_whether_its_client_is_current(self):
+        host = self.ctl.store.state["hosts"].setdefault("homeserver", {})
+        for version, want in ((self.ctl.clients.version, "current"), ("0" * 64, "windows"), ("", "windows")):
+            host.update(os="Windows-11-10.0.26100-SP0", last_seen=time.time(), client={"version": version, "auto": False, "error": "", "tls": True})
+            self.assertEqual(self.state_of(), want)
+
     def test_console_mints_only_with_the_gate_and_the_password(self):
         self.assertEqual(self.ops(op="enroll_token", host="lap", stepped_up=True)[0], 403, "approval.console is off")
         self.ctl.cfg["approval"]["console"] = True
@@ -2343,6 +2382,11 @@ class HttpsOnly(ClientInstallAndUpdate):
         self.assertIn(hashlib.sha256(script.encode()).hexdigest(), line)
         self.assertEqual((line.count("'"), "sudo" in line, subprocess.run(["bash", "-n"], input=script.encode()).returncode), (2, False, 0))
 
+    def test_the_windows_line_pins_the_script_it_downloads(self):
+        script, cmd = self.check_windows_line(self.https)
+        self.assertIn(Path(self.ca).read_text().strip(), script, "the CA travels inside the script whose sha256 the line pins")
+        self.assertIn("curl.exe -fsSLk ", cmd)
+
     def test_a_token_enrolls_one_host_once_and_seals_its_secret(self):
         tid, key, _ = self.mint("lap")
         d = self.signed("/api/v1/agent/enroll", tid, key, {"hostname": "x"})[1]
@@ -2364,7 +2408,7 @@ class HttpsOnly(ClientInstallAndUpdate):
         return a
 
     def test_the_plain_port_does_no_work(self):
-        for p in ("/install.sh", "/trust.sh", "/api/v1/summary", "/api/v1/clients", "/metrics"):
+        for p in ("/install.sh", "/install.ps1", "/trust.sh", "/api/v1/summary", "/api/v1/clients", "/metrics"):
             self.assertEqual(self.plain_get(p), 426, p)
         self.assertEqual(self.plain_get("/healthz"), 200)
         a = self.old_agent()

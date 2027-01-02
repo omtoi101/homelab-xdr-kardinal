@@ -1,7 +1,7 @@
 """The client side, served by the controller: the one-line installer and the agents' automatic updates.
 
-  GET  /install.sh             deploy/bootstrap.sh with this controller's URL filled in. Public, holds no secret. The line
-                               people paste pins its sha256, so a tampered download does not run.
+  GET  /install.sh, /install.ps1   deploy/bootstrap.sh (Linux) or .ps1 (Windows) with this controller's URL filled in. Public,
+                               holds no secret. The line people paste pins its sha256, so a tampered download does not run.
   POST /api/v1/agent/enroll    signed with a one-time install token; the answer carries the host's agent config, its
                                secret sealed with the token's key (neither the token's key nor the secret is sent bare)
   POST /api/v1/agent/client    signed by the host; the client bundle: the files of deploy/client-files.txt and their version
@@ -20,7 +20,8 @@ from pathlib import Path
 from . import crypto
 
 MANIFEST = "svc/xdr/deploy/client-files.txt"
-BOOTSTRAP = "svc/xdr/deploy/bootstrap.sh"
+BOOTSTRAP = {"sh": "svc/xdr/deploy/bootstrap.sh", "ps1": "svc/xdr/deploy/bootstrap.ps1"}
+ENROLL = "svc/xdr/deploy/bootstrap.py"      # the part both carry
 CA_TOOL = "deploy/lab-ca.sh"
 TOKEN_TTL = 3600
 TOKEN_MAX = 100
@@ -116,20 +117,21 @@ class Clients:
         self.ctl, self.error = ctl, None
         try:
             self.bundle = build(repo)
-            self.script = (Path(repo) / BOOTSTRAP).read_text(encoding="utf-8")
+            read = lambda p: (Path(repo) / p).read_text(encoding="utf-8")
+            self.script = {k: read(p).replace("@ENROLL_PY@\n", read(ENROLL)) for k, p in BOOTSTRAP.items()}
             self.ca_tool = (Path(repo) / CA_TOOL).read_text(encoding="utf-8")
         except (OSError, ValueError) as e:
             self.bundle, self.script, self.error = None, None, f"no client bundle here: {e}"
         self.version = self.bundle["version"] if self.bundle else None
 
     # ------------------------------------------------------------ the line to paste
-    def install_script(self):
-        """The bytes of GET /install.sh, or None when there is nothing to serve."""
+    def install_script(self, kind="sh"):
+        """The bytes of GET /install.sh (or .ps1: kind "ps1"), or None when there is nothing to serve."""
         if not self.bundle:
             return None
         try:
             url = public_url(self.ctl.cfg).rstrip("/")
-            return self.script.replace("@CONTROLLER@", url).replace("@LAB_CA@", (ca_pem() or "").strip() if url.startswith("https") else "").encode()
+            return self.script[kind].replace("@CONTROLLER@", url).replace("@LAB_CA@", (ca_pem() or "").strip() if url.startswith("https") else "").encode()
         except ValueError:
             return None
 
@@ -151,13 +153,26 @@ class Clients:
         return (f"f=$(mktemp) && curl -fsSL{'k' if url.startswith('https') else ''} {url}{path} -o $f && "
                 f"echo \"{hashlib.sha256(body).hexdigest()}  $f\" | sha256sum -c --quiet && ")
 
-    def command(self, token=None):
-        """One line for any shell (bash, zsh, fish): all of it runs inside one `sudo bash -c`, in single quotes."""
-        body = self.install_script()
+    def _installer(self, kind):
+        body = self.install_script(kind)
         if body is None:
             public_url(self.ctl.cfg)                     # says what is wrong with the address
             raise ValueError(self.error or "set LABXDR_PUBLIC_URL to the address your hosts reach labxdr on")
+        return body
+
+    def command(self, token=None):
+        """One line for any shell (bash, zsh, fish): all of it runs inside one `sudo bash -c`, in single quotes."""
+        body = self._installer("sh")
         return f"sudo bash -c '{self._fetch('/install.sh', body)}bash $f{' --token ' + token if token else ''}'"
+
+    def windows_command(self, token=None):
+        """One line for PowerShell (5.1 or 7) as administrator. The script stays in memory between the check and the run: a file
+        in the user's temp folder could be swapped. PowerShell hands curl's output over as lines, so they are joined again."""
+        body, url = self._installer("ps1"), public_url(self.ctl.cfg).rstrip("/")
+        return (f"& {{ $s = ((curl.exe -fsSL{'k' if url.startswith('https') else ''} '{url}/install.ps1') -join \"`n\") + \"`n\"; "
+                "$h = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($s))) -replace '-'; "
+                f"if ($h -ne '{hashlib.sha256(body).hexdigest()}') {{ throw 'The download failed or is not the expected file: nothing was run' }}; "
+                f"& ([scriptblock]::Create($s)){' -Token ' + chr(39) + token + chr(39) if token else ''} }}")
 
     def trust_command(self):
         """One line that makes a Linux device (one without the agent) trust the lab's HTTPS. None without HTTPS."""
@@ -181,7 +196,8 @@ class Clients:
         self.ctl.store.tokens_txn(change)
         self.ctl.store.ledger("install.token", host=host, by=by)
         self.ctl.activity.add("agent", f"install command created by {by} (one use, valid {TOKEN_TTL // 60} min)", host)
-        return {"host": host, "command": self.command(f"{tid}.{key}.{host}"), "expires": int(now + TOKEN_TTL),
+        token = f"{tid}.{key}.{host}"
+        return {"host": host, "command": self.command(token), "windows_command": self.windows_command(token), "expires": int(now + TOKEN_TTL),
                 "known": host in self.ctl.store.agents}
 
     def token(self, tid):
@@ -236,11 +252,11 @@ class Clients:
     def view(self):
         """For the console's Add client page (read API: no secret, no token)."""
         pem = ca_pem() if https_only() else None
-        out = {"version": self.version, "error": self.error, "update_command": None, "hosts": [], "https": https_only(),
+        out = {"version": self.version, "error": self.error, "update_command": None, "windows_update_command": None, "hosts": [], "https": https_only(),
                "trust_command": self.trust_command() if pem else None, "ca_fingerprint": fingerprint(pem) if pem else None}
         self.ctl.reload_agents()                # hosts enrolled from the CLI since the last agent call
         try:
-            out["update_command"] = self.command()
+            out["update_command"], out["windows_update_command"] = self.command(), self.windows_command()
         except ValueError as e:
             out["error"] = str(e)
         with self.ctl.store.lock:
@@ -248,8 +264,8 @@ class Clients:
                 hs = self.ctl.store.state["hosts"].get(h) or {}
                 c = hs.get("client")
                 state = ("plain" if hs.get("plain", 0) > hs.get("last_seen", 0) else
-                         "windows" if str(hs.get("os", "")).startswith("Windows") else "never" if not hs.get("last_seen") else "old" if not c else
-                         "current" if c["version"] == self.version else "failed" if c["error"] else "updating" if c["auto"] else "manual")
+                         "never" if not hs.get("last_seen") else "current" if c and c["version"] and c["version"] == self.version else
+                         "windows" if str(hs.get("os", "")).startswith("Windows") else "old" if not c else "failed" if c["error"] else "updating" if c["auto"] else "manual")
                 out["hosts"].append({"host": h, "os": hs.get("os", ""), "last_seen": hs.get("last_seen"), "state": state,
                                      "version": (c or {}).get("version", "")[:12], "auto": bool((c or {}).get("auto")), "tls": bool((c or {}).get("tls")), "error": (c or {}).get("error", "")})
         return out

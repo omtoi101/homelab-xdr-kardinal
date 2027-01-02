@@ -130,7 +130,7 @@ anyone on your network can see the list. For machines without an agent, set `LAB
 
 ## Add your hosts
 
-In the console: **Hosts > Add client**, name the machine, and paste the line it gives you there. It works once, for an hour. It
+In the console: **Hosts > Add client**, name the machine, choose its system, and paste the line it gives you there. It works once, for an hour. It
 installs what is missing and starts the agent. The host appears within a minute.
 
 Once your hosts have reported, run `cd deploy && docker compose restart cve-intel`, so CVE detection watches the software
@@ -138,12 +138,21 @@ they really run.
 
 ### Windows
 
-1. On the server, in `deploy/`: `docker compose exec -T labxdr lab-xdr enroll desktop > desktop.json`. This file holds the
-   host's key: copy it over safely, then delete it here.
-2. On the Windows machine install Python 3.8+ from [python.org](https://www.python.org/downloads/windows/) (not the Store),
-   and unpack the release there (or clone the repository).
-3. In an **elevated** PowerShell, in that directory:
-   `powershell -ExecutionPolicy Bypass -File svc\xdr\deploy\install-agent.ps1 -Config C:\path\desktop.json`
+The same page has a line for Windows 10 and 11: choose *Windows*, create the command, then right-click Start, open **Terminal
+(Admin)** or **Windows PowerShell (Admin)**, and paste it. Nothing has to be installed first: the agent brings its own Python
+(the official build, its checksum pinned) and keeps everything in `C:\ProgramData\labagent`, which only SYSTEM and
+administrators can open. The PC also trusts the lab's certificate from then on.
+
+A Windows client does **not** update itself: after you update the lab, paste the Windows line under *Update or repair a client*.
+
+To remove it, as administrator:
+
+```powershell
+Stop-ScheduledTask labagent; Unregister-ScheduledTask labagent -Confirm:$false; Remove-Item -Recurse -Force C:\ProgramData\labagent
+```
+
+The lab's certificate stays trusted; to end that too, run `certlm.msc` and delete *Caddy Local Authority* under *Trusted Root
+Certification Authorities*.
 
 ## Update
 
@@ -162,7 +171,7 @@ that release's `get.sh` line again from the same place. It keeps your settings, 
 
 Built from source: `git pull && ./install.sh`. It remembers `--build`.
 
-Linux agents then update themselves. Back up first: this is a beta. On Windows, run its installer again.
+Linux agents then update themselves. Back up first: this is a beta. On Windows, paste the update line from *Hosts > Add client*.
 
 ## Remove
 

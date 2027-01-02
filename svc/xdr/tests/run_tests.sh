@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 fail=0
 t() { local name=$1; shift; if "$@" >/tmp/xdr-test.$$ 2>&1; then echo "ok   $name"; else echo "FAIL $name"; tail -40 /tmp/xdr-test.$$; fail=1; fi; }
-t "compile (py_compile, every module)" python3 -m py_compile agent/labagent.py labxdr/*.py lab-xdr tests/*.py telemetry/grafana/make_dashboard.py
+t "compile (py_compile, every module)" python3 -m py_compile agent/labagent.py deploy/bootstrap.py labxdr/*.py lab-xdr tests/*.py telemetry/grafana/make_dashboard.py
 t "unit + full loop (tests/test_xdr.py)" python3 -W error::ResourceWarning -I tests/test_xdr.py
 t "runtime: processes, detections, activity log, Loki (tests/test_runtime.py)" python3 -I tests/test_runtime.py
 t "resources: storage/RAM bloat scan, forecast, recommendations, API, metrics (tests/test_resources.py)" python3 -W error::ResourceWarning -I tests/test_resources.py

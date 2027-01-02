@@ -1,15 +1,17 @@
 <#
-  install-agent.ps1 - install labagent on the Windows desktop as a SYSTEM scheduled task (starts at boot, restarts on failure).
-  Elevated PowerShell, from the lab checkout:
+  install-agent.ps1 - install labagent on a Windows PC as a SYSTEM scheduled task (starts at boot, restarts on failure).
+  The console's one line (Hosts -> Add client) fetches and runs this (bootstrap.ps1). By hand, in an elevated PowerShell, from
+  the lab checkout:
     powershell -ExecutionPolicy Bypass -File svc\xdr\deploy\install-agent.ps1 -Config C:\path\desktop.json
-  -Config is the file `lab-xdr enroll desktop --out desktop.json` wrote on the server (copy it over SSH/SMB, not chat).
+  -Config is the file `lab-xdr enroll desktop --out desktop.json` wrote on the server (copy it over SSH/SMB, not chat);
+  without it the enrollment already in C:\ProgramData\labagent is used. -Python: default the agent's own one there, else PATH's.
   The Wazuh agent comes with it: one already installed (WazuhSvc) is kept and adopted as it is (labagent reports its id,
   name and manager; labxdr correlates it with this host); none: the signed MSI is installed, pinned to the manager's
   version and enrolled under the lab host name (manager and version come with the enrollment; -NoWazuh skips it).
-  Undo: Unregister-ScheduledTask labagent -Confirm:$false; Remove-Item -Recurse C:\ProgramData\labagent
+  Undo: Stop-ScheduledTask labagent; Unregister-ScheduledTask labagent -Confirm:$false; Remove-Item -Recurse -Force C:\ProgramData\labagent
 #>
 param(
-  [Parameter(Mandatory = $true)][string]$Config,
+  [string]$Config = '',
   [string]$Python = '',
   [string]$WazuhManager = '',
   [string]$WazuhVersion = '',
@@ -19,16 +21,19 @@ param(
 $ErrorActionPreference = 'Stop'
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not ([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'run this in an elevated PowerShell' }
+$dst = 'C:\ProgramData\labagent'
+if (-not $Python) { $Python = Get-ChildItem "$dst\python-*\python.exe" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 -ExpandProperty FullName }
 if (-not $Python) { $Python = (Get-Command python -ErrorAction Stop).Source }
 if ($Python -match 'WindowsApps') { throw "python resolves to the Store alias ($Python); pass -Python with the real python.exe (e.g. C:\Users\you\AppData\Local\Programs\Python\Python312\python.exe)" }
 $repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
-$dst = 'C:\ProgramData\labagent'
+if (-not $Config -and -not (Test-Path "$dst\agent.json")) { throw 'this PC is not enrolled yet: pass -Config, or use the line from the console (Hosts -> Add client)' }
 New-Item -ItemType Directory -Force -Path $dst, "$dst\state" | Out-Null
+# only SYSTEM and Administrators may open the folder, before anything goes in: agent.json holds the host secret
+icacls $dst /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+if ($LASTEXITCODE) { throw "could not lock $dst" }
 Copy-Item -Force "$repo\svc\xdr\agent\labagent.py" "$dst\labagent.py"
 Copy-Item -Force "$repo\svc\xdr\audit\lab-audit.ps1" "$dst\lab-audit.ps1"
-Copy-Item -Force $Config "$dst\agent.json"
-# only SYSTEM and Administrators may read the folder: agent.json holds the host secret
-icacls $dst /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+if ($Config) { Copy-Item -Force $Config "$dst\agent.json" }
 # the lab's HTTPS certificate authority: the agent has it in agent.json; Windows (Edge, Chrome) is told to trust it too
 $pem = [string](Get-Content -Raw "$dst\agent.json" | ConvertFrom-Json).tls_ca_pem
 if ($pem -and -not $NoSystemCa) {
@@ -42,8 +47,13 @@ $action = New-ScheduledTaskAction -Execute $Python -Argument "`"$dst\labagent.py
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
+# an agent that runs already is the old code: stop it, or Windows would leave it running and ignore the start below
+Stop-ScheduledTask -TaskName 'labagent' -ErrorAction SilentlyContinue
+for ($i = 0; $i -lt 50 -and (Get-ScheduledTask -TaskName 'labagent' -ErrorAction SilentlyContinue).State -eq 'Running'; $i++) { Start-Sleep -Milliseconds 200 }
+Set-Content -Path "$dst\.client-version" -Encoding Ascii -Value $(if ($env:LAB_CLIENT_VERSION) { $env:LAB_CLIENT_VERSION } else { 'local' })
 Register-ScheduledTask -TaskName 'labagent' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
 Start-ScheduledTask -TaskName 'labagent'
+Get-ChildItem $dst -Directory -Filter 'python-*' | Where-Object { -not $Python.StartsWith($_.FullName + '\') } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue      # an older one of the agent's own
 
 # ---- Wazuh: adopt the agent that is here, or install one (a Wazuh problem never undoes the lab agent) ----
 if (-not $NoWazuh) {
@@ -77,4 +87,4 @@ if (-not $NoWazuh) {
     }
   } catch { Write-Warning "the Wazuh step failed: $_ (labagent is installed regardless; re-run to retry)" }
 }
-Write-Host "labagent installed in $dst and started (Task Scheduler: labagent). Remove $Config now: it holds the host secret."
+Write-Host "labagent installed in $dst and started (Task Scheduler: labagent)$(if ($Config) { ". Remove $Config now: it holds the host secret" })."

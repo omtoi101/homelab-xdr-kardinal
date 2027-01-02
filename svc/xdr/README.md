@@ -212,11 +212,12 @@ channel id and *your* user id into `config.json`. Only ids in `approvers` can ap
 **Slack instead.** Create an app with the bot scopes `chat:write`, `reactions:read` and `reactions:write`. Install it,
 invite it to the channel, and set `chat.backend: "slack"`, the channel id, and your member id in `approvers`.
 
-**Each Linux host:** paste the line from the console's *Hosts -> Add client* or from `lab-xdr install-command HOST`
-([`labxdr/client.py`](labxdr/client.py), [`deploy/bootstrap.sh`](deploy/bootstrap.sh)). It goes over HTTPS only
+**Each host, Linux or Windows:** paste the line from the console's *Hosts -> Add client* or from
+`lab-xdr install-command [--windows] HOST` ([`labxdr/client.py`](labxdr/client.py), [`deploy/bootstrap.sh`](deploy/bootstrap.sh),
+[`deploy/bootstrap.ps1`](deploy/bootstrap.ps1); the part both share is [`deploy/bootstrap.py`](deploy/bootstrap.py)). It goes over HTTPS only
 (through the stack's Caddy), and does not take the network's word for anything:
 
-- the line pins the sha256 of `/install.sh`, so `curl -k` is safe there: the script holds no secret, and it carries the
+- the line pins the sha256 of `/install.sh` (`/install.ps1`), so `curl -k` is safe there: the script holds no secret, and it carries the
   lab's certificate authority, which checks every call after it;
 - the token (one use, 1 h, one host name) is only ever used as an HMAC key; the host's secret comes back sealed with it;
 - a name that another machine is polling under is refused, and a machine that works under another name refuses the line.
@@ -236,7 +237,7 @@ as *refused: not on HTTPS* until you run its update line or installer. Without H
 (signed), checks the hash, parses every script, runs the new agent's self-test, keeps the old files in
 `/opt/labagent/.prev`, switches and restarts. Three failed polls that are not network errors bring the old files back, and
 that version is not tried again. A failure shows in the activity log and on Add client. Not covered: policy, systemd unit,
-packages, Windows (run the installer). **The trust this adds:** labxdr's image decides what runs as root on those hosts.
+packages, Windows (run its update line). **The trust this adds:** labxdr's image decides what runs as root on those hosts.
 The files are root-owned in the image and no route, setting or data file can change them, but a host that must not
 depend on that should have `auto_update: false`.
 
@@ -271,14 +272,19 @@ sudo bash svc/xdr/deploy/install-agent.sh /tmp/gpu1.json
 Repeat `--home` for a host with several users. Proxmox runs the agent on the host as root. To forbid something on one host, edit that host's
 `/etc/labagent/policy.json` (for example, drop `host.update.security` on pve and patch it yourself after a vzdump).
 
-**Windows desktop.** In an elevated PowerShell, with the config copied over:
+**Windows.** The line runs in PowerShell 5.1 or 7 as administrator, from memory, so that no other program can swap the script after
+the check. It fetches a Python for the agent alone (python.org's embeddable build, version and sha256 pinned in `bootstrap.ps1`; to
+raise them, check the new file's sigstore signature first), and refuses a `C:\ProgramData\labagent` that no administrator made.
+`tests/windows_install_test.py` does all of it on a real Windows machine in CI. By hand instead, in an elevated PowerShell, from a
+checkout, with the config copied over and Python 3.8+ installed for all users:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File svc\xdr\deploy\install-agent.ps1 -Config C:\Users\you\desktop.json
 ```
 
 This installs a SYSTEM scheduled task (starts at boot, restarts on failure) in `C:\ProgramData\labagent`, which is
-locked to SYSTEM and Administrators. It uses the real `python.exe`, not the Store alias.
+locked to SYSTEM and Administrators. It uses the agent's own Python if there is one, else the real `python.exe` on the PATH, not the
+Store alias.
 
 **Monitoring stack (new setup).** `telemetry/compose/docker-compose.yml` runs Prometheus, Alertmanager, Grafana and
 Loki, pinned, LAN-bound and provisioned with both dashboards ([QUICKSTART step 6](../../docs/QUICKSTART.md#6-monitoring-prometheus-grafana-loki)).

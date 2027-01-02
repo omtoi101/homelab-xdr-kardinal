@@ -96,6 +96,7 @@ ol.order li.off{opacity:.55}ol.order li .why{flex-basis:100%;overflow-wrap:anywh
 .field input:not([type=checkbox]),.field select{width:100%}
 .msg{padding:9px 12px;border-radius:8px;margin:8px 0;background:var(--chip)}.msg.err{background:var(--bad-bg);color:var(--bad)}.msg.ok{background:var(--ok-bg);color:var(--ok)}.msg.warn{background:var(--warn-bg);color:var(--warn)}
 pre.logs{max-height:520px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;white-space:pre-wrap;word-break:break-all;margin:0}
+pre.logs+.row{margin:8px 0 12px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.hide{display:none!important}.cols{display:grid;grid-template-columns:1fr 1fr;gap:16px}.cols>*{min-width:0}
 .empty{padding:22px;text-align:center;color:var(--mut)}.skel{height:84px;border-radius:12px;background:linear-gradient(90deg,var(--chip),var(--line),var(--chip));background-size:200% 100%;animation:sk 1.2s infinite}
 @keyframes sk{to{background-position:-200% 0}}.diff td:nth-child(2){color:var(--bad)}.diff td:nth-child(3){color:var(--ok)}
@@ -397,31 +398,36 @@ function hostsPage(){
   <div class="card"><h2>${ico("activity")} XDR controller</h2><p class="who">Queue work for labxdr, as <span class="mono">lab-xdr cycle</span> would: it re-reads every report and proposes fixes. Proposed fixes wait for you in <button class="lnk" data-act="tab" data-tab="actions">Needs you</button>.</p>
   <div class="row"><button class="b pri" data-act="cycle" ${admin()?"":"disabled"}>Run an analysis cycle now</button></div><div id="xmsg"></div></div>`;
 }
-const CLSTATE={plain:["refused: not on HTTPS, run the update line","bad"],current:["up to date","ok"],updating:["updating","acc"],manual:["update by hand","warn"],failed:["update failed","bad"],old:["run the update line","warn"],never:["not installed yet","mut"],windows:["Windows: by hand","mut"]};
+const CLSTATE={plain:["refused: not on HTTPS, run the update line","bad"],current:["up to date","ok"],updating:["updating","acc"],manual:["update by hand","warn"],failed:["update failed","bad"],old:["run the update line","warn"],never:["not installed yet","mut"],windows:["run the Windows update line","warn"]};
 // navigator.clipboard exists only on https or localhost; the console is usually plain http on the LAN
 async function copyText(t){try{await navigator.clipboard.writeText(t);return true;}catch(e){}
   const x=document.createElement("textarea");x.value=t;x.setAttribute("readonly","");document.body.appendChild(x);x.select();let ok=false;try{ok=document.execCommand("copy");}catch(e){}x.remove();return ok;}
+const WINHOW=`<p>Right-click Start, choose <b>Terminal (Admin)</b> or <b>Windows PowerShell (Admin)</b>, and paste:</p>`;
 const cmdBox=c=>`<pre class="logs">${esc(c)}</pre><div class="row"><button class="b pri" data-act="copy" data-t="${esc(c)}">copy</button></div>`;
+// both lines carry the one token: choosing the system only changes which is shown
+const clLine=n=>n&&n.expires>Date.now()/1000?`<h3>Run this on ${esc(n.host)}${S.clos==="windows"?": PowerShell as administrator":""}</h3>${S.clos==="windows"?WINHOW:""}${cmdBox(S.clos==="windows"?n.windows_command:n.command)}<p class="who">Works once, until ${when(n.expires)}. ${n.known?`${esc(n.host)} is enrolled already: it keeps its key, its backups and its history.`:"The host appears below as soon as its agent polls, usually within a minute."}</p>`:"";
 function addClientPage(d){
   d=d||{};const hs=d.hosts||[],n=S.newcl;
   if(d.available===false)return `<div class="msg err">labxdr: ${esc(d.error||"unavailable")}</div>`;
-  return `<div class="card"><h2>${ico("plus")} Add a client <span class="who">Linux with systemd: Debian, Ubuntu, Proxmox, Kali, Arch, Manjaro, CachyOS, Fedora, openSUSE</span></h2>
-  <p>Name the host, create its command, and paste that one line into a terminal on it. It installs the agent, the audit and the backup tools, and starts them. No repo checkout, no config file to copy.</p>
+  return `<div class="card"><h2>${ico("plus")} Add a client <span class="who">Linux with systemd (Debian, Ubuntu, Proxmox, Kali, Arch, Manjaro, CachyOS, Fedora, openSUSE) or Windows 10/11</span></h2>
+  <p>Name the host, choose its system, create its command, and paste that one line into a terminal on it. It installs what the agent needs and starts it. No repo checkout, no config file to copy.</p>
   <form id="clf" class="row" autocomplete="off"><input id="cl_host" aria-label="Host name" placeholder="host name, e.g. laptop3" maxlength="63" spellcheck="false" ${admin()?"":"disabled"}>
+  <select id="cl_os" aria-label="The host's system" ${admin()?"":"disabled"}>${[["linux","Linux"],["windows","Windows"]].map(([v,t])=>`<option value="${v}" ${S.clos===v?"selected":""}>${t}</option>`).join("")}</select>
   <input id="cl_pw" type="password" autocomplete="off" aria-label="Your password" placeholder="your password" ${admin()?"":"disabled"}>
   <button class="b pri" type="submit" ${admin()?"":"disabled"}>Create command</button></form><div id="clmsg"></div>
-  ${n&&n.expires>Date.now()/1000?`<h3>Run this on ${esc(n.host)}</h3>${cmdBox(n.command)}<p class="who">Works once, until ${when(n.expires)}. ${n.known?`${esc(n.host)} is enrolled already: it keeps its key, its backups and its history.`:"The host appears below as soon as its agent polls, usually within a minute."}</p>`:""}</div>
+  <div id="cl_line">${clLine(n)}</div></div>
   <div class="card"><h2>${ico("hosts")} Update or repair a client</h2>
-  <p>Clients update themselves: when labxdr is rebuilt with new client code, each agent fetches it on its next poll, tests it, switches over, and goes back if it does not work. Run this line on a host whose agent is older than that, or to repair one. It is the same for every enrolled host and holds no key.</p>
-  ${d.update_command?cmdBox(d.update_command):`<div class="msg err">${esc(d.error||"no installer available")}</div>`}
+  <p>Linux clients update themselves: when labxdr is rebuilt with new client code, each agent fetches it on its next poll, tests it, switches over, and goes back if it does not work. Run a line on a host whose agent is older than that, on a Windows PC after each update of the lab, or to repair a client. It is the same for every enrolled host and holds no key.</p>
+  ${d.update_command?`<h3>Linux</h3>${cmdBox(d.update_command)}${d.windows_update_command?`<h3>Windows: PowerShell as administrator</h3>${cmdBox(d.windows_update_command)}`:""}`:`<div class="msg err">${esc(d.error||"no installer available")}</div>`}
   <div class="wrap"><table><thead><tr><th>Host</th><th>Client</th><th>Connection</th><th>Version</th><th>Last poll</th></tr></thead><tbody>${hs.map(h=>{const c=CLSTATE[h.state]||[h.state,"mut"];
-    return `<tr><td><button class="lnk" data-act="host" data-h="${esc(h.host)}">${esc(h.host)}</button><div class="who">${esc((h.os||"").slice(0,48))}</div></td><td>${pill(c[0],c[1])}${h.error?`<div class="who">${esc(h.error)}</div>`:""}${h.auto===false&&h.state==="current"?`<div class="who">automatic updates are off on this host</div>`:""}</td><td>${h.tls?pill("HTTPS","ok"):h.state==="never"?"–":pill("not encrypted","warn")}</td><td class="mono">${esc(h.version||"–")}</td><td>${h.last_seen?esc(ago(h.last_seen)):"never"}</td></tr>`;}).join("")||emptyRow(5,"No host is enrolled yet.")}</tbody></table></div>
+    return `<tr><td><button class="lnk" data-act="host" data-h="${esc(h.host)}">${esc(h.host)}</button><div class="who">${esc((h.os||"").slice(0,48))}</div></td><td>${pill(c[0],c[1])}${h.error?`<div class="who">${esc(h.error)}</div>`:""}${h.auto===false&&h.state==="current"&&!(h.os||"").startsWith("Windows")?`<div class="who">automatic updates are off on this host</div>`:""}</td><td>${h.tls?pill("HTTPS","ok"):h.state==="never"?"–":pill("not encrypted","warn")}</td><td class="mono">${esc(h.version||"–")}</td><td>${h.last_seen?esc(ago(h.last_seen)):"never"}</td></tr>`;}).join("")||emptyRow(5,"No host is enrolled yet.")}</tbody></table></div>
   <p class="who">labxdr serves client ${esc((d.version||"–").slice(0,12))}. A host opts out of automatic updates with <span class="mono">--no-auto-update</span>.</p></div>
   ${d.trust_command?`<div class="card"><h2>${ico("security")} Trust this lab's certificate</h2>
-  <p>Hosts with the agent do this by themselves. On another Linux device, this line makes the system and its browsers accept the lab's HTTPS pages without a warning. It holds no secret.</p>
+  <p>Hosts with the agent do this by themselves, Windows included. On another Linux device, this line makes the system and its browsers accept the lab's HTTPS pages without a warning. It holds no secret.</p>
   ${cmdBox(d.trust_command)}
   <p class="who">Phone, Windows or macOS: open <span class="mono">http://${esc(location.hostname)}/lab-ca.crt</span>, compare the SHA-256 fingerprint, then install it as a certificate authority. Fingerprint: <span class="mono">${esc(d.ca_fingerprint||"")}</span></p></div>`:""}`;
 }
+document.addEventListener("change",ev=>{if(ev.target.id!=="cl_os")return;S.clos=ev.target.value;$("cl_line").innerHTML=clLine(S.newcl);if(S.newcl)$("say").textContent="Now showing the line for "+(S.clos==="windows"?"Windows":"Linux");});
 document.addEventListener("submit",async ev=>{if(ev.target.id!=="clf")return;ev.preventDefault();
   const host=$("cl_host").value.trim().toLowerCase(),pw=$("cl_pw").value;
   if(!/^[a-z0-9][a-z0-9_.-]{0,62}$/.test(host)){msg("clmsg","a host name is lowercase letters, digits, '.', '_' and '-'","err");$("cl_host").focus();return;}

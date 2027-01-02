@@ -172,6 +172,9 @@ that works under another name refuses the line (`--replace` renames it). The sam
 docker compose exec labxdr lab-xdr install-command gpu1      # every other controller command: docker compose exec labxdr lab-xdr ...
 ```
 
+For a Windows PC choose *Windows* on that page (or add `--windows`) and paste the line into PowerShell as administrator. It works the
+same way, except that a Windows client does not update itself: [docs/INSTALL.md](../docs/INSTALL.md#windows).
+
 **Updates are automatic.** After `docker compose pull && docker compose up -d`, each agent sees on its next poll that the
 client files changed, downloads them over its signed connection, runs the new agent's self-test, switches, and goes back
 to the old files if the new agent cannot poll. Add client shows each host's version. This covers the agent, the audit

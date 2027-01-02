@@ -23,7 +23,7 @@
                    {"op": "enroll_token", "host": H, "by": WHO}   a one-time install line for the console's Add client page;
                                           same gate as a decision (approval.console, and the password step-up, always)
   GET  /api/v1/clients                    which client version each host runs, and the line that updates one (read bearer)
-  GET  /install.sh                        the client installer (public, no secret; the pasted line pins its sha256)
+  GET  /install.sh, /install.ps1          the client installer, Linux or Windows (public, no secret; the pasted line pins its sha256)
   GET  /trust.sh                          makes a device without the agent trust the lab's CA (public; its line pins the sha256)
   POST /api/v1/agent/enroll               signed with an install token, once: the host's config, its secret sealed
   POST /api/v1/agent/client               HMAC-signed by the agent: the client files it updates itself with (client.py)
@@ -71,11 +71,11 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == "/healthz":
             return self._send(200, {"ok": True, "time": int(time.time())})
-        if path == "/install.sh":
-            body = self.ctl.clients.install_script()
+        if path in ("/install.sh", "/install.ps1"):
+            body = self.ctl.clients.install_script(path.rsplit(".", 1)[1])
             if body is None:
                 return self._send(503, {"error": "no installer to serve here (see `lab-xdr install-command`)"})
-            return self._send(200, body.decode(), ctype="text/x-shellscript; charset=utf-8")
+            return self._send(200, body.decode(), ctype=("text/x-shellscript" if path.endswith(".sh") else "text/plain") + "; charset=utf-8")
         if path == "/trust.sh":
             body = self.ctl.clients.trust_script()
             if body is None:
