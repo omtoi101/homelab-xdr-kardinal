@@ -18,7 +18,7 @@ Install Homelab XDR Kardinal on this machine for me.
    - whether I have an OpenAI-compatible model server for the AI part, and its URL. Default: no AI.
    Do not ask me for a password or an API key. If the model server needs a key, tell me to run the installer myself.
 4. In my home directory, download and read the script, then run it with my answers:
-     curl -fsSLo get.sh https://github.com/omtoi101/homelab-xdr-kardinal/releases/download/v0.1.0-beta.3/get.sh
+     curl -fsSLo get.sh https://github.com/omtoi101/homelab-xdr-kardinal/releases/download/v0.1.0-beta.4/get.sh
      bash get.sh --yes --bind ADDRESS --with cve,backup,alerts
    With AI, add ",ai" to the parts and: --llm URL
    It downloads ready-made images, makes every password and waits until everything is healthy.
