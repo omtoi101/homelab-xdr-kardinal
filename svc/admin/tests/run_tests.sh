@@ -5,9 +5,10 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 fail=0
 t() { local name=$1; shift; if "$@" >/tmp/admin-test.$$ 2>&1; then echo "ok   $name"; else echo "FAIL $name"; tail -40 /tmp/admin-test.$$; fail=1; fi; }
-t "compile (py_compile, every module)" python3 -m py_compile admin/*.py lab-admin tests/*.py telemetry/make_dashboard.py
+t "compile (py_compile, every module)" python3 -m py_compile admin/*.py demo.py lab-admin tests/*.py telemetry/make_dashboard.py
 t "unit + HTTP (tests/test_admin.py)" python3 -W error::ResourceWarning -I tests/test_admin.py
 t "the assistant: tool loop, guardrails, cards, privacy, its panel (tests/test_chat.py)" python3 -W error::ResourceWarning -I tests/test_chat.py
+t "the demo: every page has data, an approval goes through (tests/test_demo.py)" python3 -W error::ResourceWarning -I tests/test_demo.py
 if command -v node >/dev/null; then t "the page's script parses (node --check)" bash -c '
   f=$(mktemp --suffix=.js); python3 -c "import re; from admin import page; print(re.search(r\"<script[^>]*>(.*)</script>\", page.HTML, re.S).group(1))" > "$f" && node --check "$f"; rc=$?; rm -f "$f"; exit $rc'
 else echo "skip the page's script (no node)"; fi

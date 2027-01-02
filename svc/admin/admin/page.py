@@ -119,7 +119,7 @@ div.sub{border-top:1px solid var(--line);padding:8px 0;margin-top:6px}ol.steps{m
 .crumbs{display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:13px;margin-bottom:10px}
 .ico.fo{color:#d9a54a}.ico.fi{color:var(--mut)}.ico.rp{color:var(--acc)}.ico.sn{color:var(--ok)}.ico.tg{color:var(--warn)}
 @media(max-width:800px){.bx{grid-template-columns:1fr}.bxt{max-height:42vh;border-right:0;border-bottom:1px solid var(--line)}}
-dl.kv{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:0}dl.kv dt{color:var(--mut);font-size:12px}dl.kv dd{margin:0;overflow-wrap:anywhere}
+dl.kv{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:0 0 10px}dl.kv dt{color:var(--mut);font-size:12px}dl.kv dd{margin:0;overflow-wrap:anywhere}
 .desc{white-space:pre-wrap;line-height:1.55}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;flex-wrap:wrap}
 .login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px}
@@ -654,7 +654,7 @@ function fxAction(a,t,pft,can){
     ${args?`<dl class="kv">${args}</dl>`:""}${a.result?`<div class="who">agent: ${esc(a.result)}</div>`:""}${rv}${ctl}<div id="dm_${id}"></div></div>`;}
 function taskCard(t,pft,can){
   const st=FX_STATE[t.state]||[t.state,"mut"],ai=t.ai,id=esc(t.id),dis=admin()?"":"disabled";
-  const steps=ai&&ai.steps&&ai.steps.length?`<ol class="steps">${ai.steps.map(x=>`<li>${cveLinks(x)}${/[`$|]|\b(sudo|systemctl|docker|apt|ufw|chmod|sed|nano|vi)\b/.test(x)?` <button class="b sm" data-act="copy" data-t="${esc(x.replace(/`/g,""))}">copy</button>`:""}</li>`).join("")}</ol>`:"";
+  const steps=ai&&ai.steps&&ai.steps.length?`<ol class="steps">${ai.steps.map(x=>`<li>${cveLinks(x).replace(/`([^`<]+)`/g,'<code class="mono">$1</code>')}${/[`$|]|\b(sudo|systemctl|docker|apt|ufw|chmod|sed|nano|vi)\b/.test(x)?` <button class="b sm" data-act="copy" data-t="${esc(x.replace(/`/g,""))}">copy</button>`:""}</li>`).join("")}</ol>`:"";
   const aiBox=ai?`<div class="msg"><b>AI (${esc(ai.tier==="escalate"?"Claude, escalated":ai.tier)}${ai.model?" · "+esc(ai.model):""}):</b> ${esc({fix:"fix it",not_applicable:"probably does not apply",watch:"watch it"}[ai.v]||ai.v)} · risk ${esc(ai.risk||"?")}. ${esc(ai.why||"")}${steps}</div>`
     :`<div class="msg">${t.ai_failed?`The local models could not answer yet (${esc(t.ai_failed)} tries)${t.severity==="HIGH"?"; after two, a HIGH case goes to Claude":""}.`:"Waiting for the next AI pass."}</div>`;
   const ctx=(t.context||[]).length?`<div class="who">${(t.context||[]).map(x=>esc(x)).join("<br>")}</div>`:"";

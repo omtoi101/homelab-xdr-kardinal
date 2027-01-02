@@ -84,6 +84,8 @@ class Upstream:
         self.card_answer = None                     # (code, answer) of the cardinal's /proposals instead of the default
         self.review_extra = []
         self.backup_modes = {}                      # more modes of gpu1 on the Backups page
+        self.routes = {}                            # path -> answer, or a function of the query: instead of the ones below (demo.py)
+        self.on_op = None                           # called with each decision that was accepted (demo.py)
         up, d_lock = self, threading.Lock()
 
         class H(BaseHTTPRequestHandler):
@@ -104,6 +106,9 @@ class Upstream:
                 q = dict(urllib.parse.parse_qsl(u.query))
                 p = u.path
                 d = up.docker
+                if p in up.routes:
+                    r = up.routes[p]
+                    return self._send(200, r(q) if callable(r) else r)
                 if p.startswith("/health/"):
                     st = up.health.get(p[8:], 200)
                     if st == "hang":
@@ -265,6 +270,8 @@ class Upstream:
                             return self._send(403, {"error": "console decisions are switched off in labxdr's config (approval.console)"})
                         if doc.get("stepped_up") is not True and up.tiers.get(doc.get("id"), 2) >= up.password_from_tier:
                             return self._send(403, {"ok": False, "detail": f"{doc['op']} {doc.get('id')}: needs your password", "password": True})
+                        if up.on_op:
+                            up.on_op(doc)
                         if doc["op"] == "rollback":
                             up.tiers["b" * 12] = up.tiers.get(doc.get("id"), 2)
                             return self._send(200, {"ok": True, "detail": f"rollback of {doc['id']} requested ({'b' * 12})", "id": "b" * 12})
